@@ -93,7 +93,6 @@ jobs:
               resized.save(os.path.join(out_dir, "ic_launcher.png"))
               resized.save(os.path.join(out_dir, "ic_launcher_round.png"))
 
-          # Adaptive icon foreground (padded inside 108dp canvas)
           fg_sizes = {
               "mipmap-mdpi": 108,
               "mipmap-hdpi": 162,
@@ -153,8 +152,10 @@ jobs:
               private void attachPrintBridge() {
                   if (getBridge() != null && getBridge().getWebView() != null) {
                       WebView wv = getBridge().getWebView();
-                      wv.removeJavascriptInterface("KasirKitaPrint");
-                      wv.addJavascriptInterface(new PrintBridge(), "KasirKitaPrint");
+                      wv.post(() -> {
+                          wv.removeJavascriptInterface("KasirKitaPrint");
+                          wv.addJavascriptInterface(new PrintBridge(), "KasirKitaPrint");
+                      });
                   }
               }
 
