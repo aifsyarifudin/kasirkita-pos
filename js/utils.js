@@ -94,14 +94,112 @@
     }, 2800);
   }
 
-  function exportCSV(filename, headers, rows) {
+  function isNativeApp() {
+    return !!(
+      (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
+      window.KasirKitaPrint
+    );
+  }
+
+  function utf8ToBase64(str) {
+    try {
+      return btoa(unescape(encodeURIComponent(str)));
+    } catch (e) {
+      return btoa(str);
+    }
+  }
+
+  async function saveTextFileNative(filename, content, mimeType) {
+    const cap = window.Capacitor;
+    const Plugins = cap && cap.Plugins ? cap.Plugins : {};
+
+    // Jalur 1: Capacitor Filesystem + Share
+    if (Plugins.Filesystem) {
+      try {
+        const res = await Plugins.Filesystem.writeFile({
+          path: filename,
+          data: content,
+          directory: 'DOCUMENTS',
+          encoding: 'utf8'
+        });
+        if (Plugins.Share) {
+          await Plugins.Share.share({
+            title: filename,
+            url: res.uri,
+            dialogTitle: 'Simpan atau Bagikan File'
+          });
+        } else {
+          toast(`Disimpan di Dokumen: ${filename}`, 'success');
+        }
+        return true;
+      } catch (err) {
+        console.error('Filesystem write error:', err);
+        toast('Gagal menyimpan file di perangkat: ' + (err.message || err), 'error');
+        return false;
+      }
+    }
+
+    // Jalur 2: Bridge Android khusus (KasirKitaPrint)
+    if (window.KasirKitaPrint && typeof window.KasirKitaPrint.saveFile === 'function') {
+      try {
+        window.KasirKitaPrint.saveFile(filename, content, mimeType);
+        return true;
+      } catch (err) {
+        console.error('Bridge save error:', err);
+      }
+    }
+
+    return false;
+  }
+
+  function printDocument(html, opts = {}) {
+    const jobName = opts.jobName || 'Dokumen-KasirKita';
+    const css = opts.css || '';
+    const bodyClass = opts.bodyClass || '';
+
+    // Jalur 1: Bridge Android (KasirKitaPrint)
+    if (window.KasirKitaPrint && typeof window.KasirKitaPrint.printHtml === 'function') {
+      const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(jobName)}</title><style>${css}</style></head><body class="${esc(bodyClass)}">${html}</body></html>`;
+      window.KasirKitaPrint.printHtml(fullHtml, jobName);
+      return;
+    }
+
+    // Jalur 2: Mode APK tapi bridge belum tersedia
+    if (isNativeApp()) {
+      toast('Gunakan tombol RawBT (thermal) atau salin teks untuk cetak di mode APK.', 'info');
+      return;
+    }
+
+    // Jalur 3: Browser desktop/HP biasa
+    const area = document.getElementById('print-area');
+    if (area) {
+      area.innerHTML = html;
+      if (bodyClass) bodyClass.split(/\s+/).forEach((c) => c && document.body.classList.add(c));
+      window.print();
+      setTimeout(() => {
+        if (bodyClass) bodyClass.split(/\s+/).forEach((c) => c && document.body.classList.remove(c));
+        area.innerHTML = '';
+      }, 300);
+    } else {
+      window.print();
+    }
+  }
+
+  async function exportCSV(filename, headers, rows) {
     const escapeCell = (v) => {
       const s = String(v ?? '').replace(/"/g, '""');
       return `"${s}"`;
     };
     const lines = [headers.map(escapeCell).join(',')];
     rows.forEach((r) => lines.push(r.map(escapeCell).join(',')));
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const csvContent = '\uFEFF' + lines.join('\r\n');
+
+    if (isNativeApp()) {
+      const saved = await saveTextFileNative(filename, csvContent, 'text/csv');
+      if (saved) return;
+    }
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -112,8 +210,15 @@
     URL.revokeObjectURL(url);
   }
 
-  function downloadJSON(filename, obj) {
-    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  async function downloadJSON(filename, obj) {
+    const jsonContent = JSON.stringify(obj, null, 2);
+
+    if (isNativeApp()) {
+      const saved = await saveTextFileNative(filename, jsonContent, 'application/json');
+      if (saved) return;
+    }
+
+    const blob = new Blob([jsonContent], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -172,7 +277,6 @@
   }
 
   function svgBarChart(data, opts = {}) {
-    // data: [{ label, value, color }]
     const w = opts.width || 560;
     const h = opts.height || 220;
     const padL = 52;
@@ -223,6 +327,9 @@
     formatShortDate,
     normalizePhoneWA,
     toast,
+    isNativeApp,
+    utf8ToBase64,
+    printDocument,
     exportCSV,
     downloadJSON,
     copyText,
