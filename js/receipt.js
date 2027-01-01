@@ -105,15 +105,48 @@
 
   function printReceipt(sale) {
     const db = Store.get();
+    const is80 = db.settings.paperSize === '80';
+    const html = buildHTML(sale);
+    const receiptCSS = `
+      @page { margin: 2mm; }
+      body { margin: 0; padding: 4px; background: #fff; color: #000; font-family: 'Courier New', Consolas, monospace; font-size: ${is80 ? '12px' : '11px'}; line-height: 1.38; }
+      .thermal-paper { width: 100%; max-width: ${is80 ? '78mm' : '58mm'}; margin: 0 auto; padding: 2mm; color: #000; }
+      .thermal-center { text-align: center; }
+      .thermal-logo { max-width: 56px; max-height: 56px; margin: 0 auto 6px; display: block; object-fit: contain; }
+      .thermal-store { font-weight: 700; font-size: 14px; }
+      .thermal-sep { border: none; border-top: 1px dashed #333; margin: 7px 0; }
+      .thermal-row { display: flex; justify-content: space-between; gap: 8px; }
+      .thermal-bold { font-weight: 700; }
+    `;
+
+    if (Utils && typeof Utils.printDocument === 'function') {
+      Utils.printDocument(html, {
+        jobName: `Struk-${sale.invoice}`,
+        css: receiptCSS,
+        bodyClass: is80 ? 'printing-receipt paper-80mm' : 'printing-receipt'
+      });
+      return;
+    }
+
     const area = document.getElementById('print-area');
-    area.innerHTML = buildHTML(sale);
+    area.innerHTML = html;
     document.body.classList.add('printing-receipt');
-    if (db.settings.paperSize === '80') document.body.classList.add('paper-80mm');
+    if (is80) document.body.classList.add('paper-80mm');
     window.print();
     setTimeout(() => {
       document.body.classList.remove('printing-receipt', 'paper-80mm');
       area.innerHTML = '';
     }, 300);
+  }
+
+  function sendToRawBT(sale) {
+    const plain = buildPlainText(sale).replace(/\*/g, '') + '\n\n\n';
+    const b64 = Utils.utf8ToBase64(plain);
+    if (window.KasirKitaPrint && typeof window.KasirKitaPrint.openRawBT === 'function') {
+      window.KasirKitaPrint.openRawBT(b64);
+      return;
+    }
+    window.location.href = `rawbt:base64,${b64}`;
   }
 
   function show(saleId) {
@@ -123,6 +156,8 @@
     const customer = db.customers.find((c) => c.id === sale.customerId);
     const waPhone = Utils.normalizePhoneWA(customer ? customer.phone : '');
     const html = buildHTML(sale);
+    const hasBridgeRawBT = !!(window.KasirKitaPrint && typeof window.KasirKitaPrint.openRawBT === 'function');
+    const showRawBT = hasBridgeRawBT || (Utils && typeof Utils.isNativeApp === 'function' && Utils.isNativeApp());
 
     App.openModal({
       title: `Struk ${sale.invoice}`,
@@ -132,17 +167,22 @@
           ${html}
         </div>
         <p class="muted text-center mt-2" style="font-size:11.5px;margin-bottom:0;">
-          Format thermal ${db.settings.paperSize === '80' ? '80mm' : '58mm'} &bull; Siap cetak printer mini Bluetooth/USB
+          Format thermal ${db.settings.paperSize === '80' ? '80mm' : '58mm'} &bull; ${showRawBT ? 'Pilih Cetak / PDF atau Thermal (RawBT)' : 'Siap cetak printer mini Bluetooth/USB'}
         </p>
       `,
       footer: `
         <button class="btn btn-outline btn-sm" id="rcp-copy-btn">${icon('copy')} Salin Teks</button>
         <button class="btn btn-whatsapp btn-sm" id="rcp-wa-btn">${icon('whatsapp')} Kirim WA</button>
+        ${showRawBT ? `<button class="btn btn-soft btn-sm" id="rcp-rawbt-btn">${icon('printer')} RawBT</button>` : ''}
         <button class="btn btn-primary btn-sm" id="rcp-print-btn">${icon('printer')} Cetak Struk</button>
       `
     });
 
     document.getElementById('rcp-print-btn').onclick = () => printReceipt(sale);
+    const rawbtBtn = document.getElementById('rcp-rawbt-btn');
+    if (rawbtBtn) {
+      rawbtBtn.onclick = () => sendToRawBT(sale);
+    }
     document.getElementById('rcp-copy-btn').onclick = () => {
       Utils.copyText(buildPlainText(sale)).then((ok) => {
         Utils.toast(ok ? 'Teks nota disalin ke clipboard!' : 'Gagal menyalin teks', ok ? 'success' : 'error');
