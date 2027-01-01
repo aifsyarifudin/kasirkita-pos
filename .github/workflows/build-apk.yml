@@ -115,9 +115,13 @@ jobs:
 
       - name: Inject MainActivity.java (Print & RawBT Bridge)
         run: |
-          MAIN_JAVA="android/app/src/main/java/com/kasirkita/pos/MainActivity.java"
-          mkdir -p "$(dirname "$MAIN_JAVA")"
-          cat <<'EOF' > "$MAIN_JAVA"
+          python3 - <<'PY'
+          from pathlib import Path
+          import textwrap
+
+          target = Path("android/app/src/main/java/com/kasirkita/pos/MainActivity.java")
+          target.parent.mkdir(parents=True, exist_ok=True)
+          code = textwrap.dedent("""\
           package com.kasirkita.pos;
 
           import android.content.Context;
@@ -213,7 +217,10 @@ jobs:
                   }
               }
           }
-          EOF
+          """)
+          target.write_text(code, encoding="utf-8")
+          print("Wrote", target)
+          PY
 
       - name: Sync web assets to Android
         run: npx cap sync android
