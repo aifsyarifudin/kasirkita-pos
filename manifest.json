@@ -1,0 +1,17 @@
+{
+  "name": "KasirKita - Aplikasi Kasir Offline",
+  "short_name": "KasirKita",
+  "description": "Aplikasi kasir offline untuk UMKM (ritel & jasa/pesanan) dengan stok, utang-piutang, arus kas, dan struk thermal.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f6f8",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "assets/icon.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

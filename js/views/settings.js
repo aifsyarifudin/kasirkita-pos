@@ -1,0 +1,333 @@
+(function () {
+  function openUserModal(userId) {
+    const db = Store.get();
+    const existing = userId ? db.users.find((u) => u.id === userId) : null;
+    const u = existing || { name: '', role: 'kasir', pin: '' };
+    App.openModal({
+      title: existing ? 'Edit Pengguna' : 'Tambah Pengguna',
+      size: 'sm',
+      body: `
+        <div class="form-group mb-2">
+          <label class="form-label">Nama *</label>
+          <input id="usr-name" class="form-control" value="${Utils.esc(u.name)}" />
+        </div>
+        <div class="form-group mb-2">
+          <label class="form-label">Hak Akses</label>
+          <select id="usr-role" class="form-control">
+            <option value="owner" ${u.role === 'owner' ? 'selected' : ''}>Owner / Admin (Akses Penuh)</option>
+            <option value="kasir" ${u.role === 'kasir' ? 'selected' : ''}>Kasir (Transaksi & Pelanggan)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">PIN 4 Digit *</label>
+          <input id="usr-pin" class="form-control" maxlength="4" pattern="[0-9]*" value="${Utils.esc(u.pin)}" placeholder="1234" />
+        </div>
+      `,
+      footer: `
+        <button class="btn btn-outline" onclick="App.closeModal()">Batal</button>
+        <button class="btn btn-primary" id="usr-save">Simpan</button>
+      `
+    });
+    document.getElementById('usr-save').onclick = () => {
+      const name = document.getElementById('usr-name').value.trim();
+      const pin = document.getElementById('usr-pin').value.replace(/\D/g, '').slice(0, 4);
+      if (!name || pin.length !== 4) return Utils.toast('Nama wajib diisi & PIN harus 4 angka', 'warning');
+      const data = { id: existing ? existing.id : Utils.uid('u'), name, role: document.getElementById('usr-role').value, pin, active: true };
+      Store.mutate((s) => {
+        if (existing) {
+          const i = s.users.findIndex((x) => x.id === existing.id);
+          if (i >= 0) s.users[i] = data;
+        } else {
+          s.users.push(data);
+        }
+      });
+      App.closeModal();
+      Utils.toast('Pengguna disimpan!', 'success');
+      render(document.getElementById('view-container'));
+    };
+  }
+
+  function render(container) {
+    const db = Store.get();
+    const st = db.settings;
+
+    container.innerHTML = `
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Profil Toko & Struk Thermal</h3></div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="form-group full">
+                <label class="form-label">Nama Toko / Usaha</label>
+                <input id="st-name" class="form-control" value="${Utils.esc(st.storeName)}" />
+              </div>
+              <div class="form-group full">
+                <label class="form-label">Tagline / Subjudul</label>
+                <input id="st-tag" class="form-control" value="${Utils.esc(st.tagline)}" />
+              </div>
+              <div class="form-group full">
+                <label class="form-label">Alamat Toko</label>
+                <input id="st-addr" class="form-control" value="${Utils.esc(st.address)}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">No. Telp / WhatsApp</label>
+                <input id="st-phone" class="form-control" value="${Utils.esc(st.phone)}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Awalan No. Nota</label>
+                <input id="st-prefix" class="form-control" value="${Utils.esc(st.invoicePrefix || 'INV')}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Ukuran Kertas Thermal</label>
+                <select id="st-paper" class="form-control">
+                  <option value="58" ${st.paperSize === '58' ? 'selected' : ''}>58mm (Mini Printer Bluetooth)</option>
+                  <option value="80" ${st.paperSize === '80' ? 'selected' : ''}>80mm (Printer Kasir Standar)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Pajak / PPN (%)</label>
+                <input type="number" id="st-tax" class="form-control" value="${st.taxPercent || 0}" min="0" max="50" step="0.5" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Status Pesanan Default Kasir</label>
+                <select id="st-def-status" class="form-control">
+                  <option value="Diambil" ${st.defaultOrderStatus === 'Diambil' ? 'selected' : ''}>Diambil (Cocok untuk Ritel)</option>
+                  <option value="Antri" ${st.defaultOrderStatus === 'Antri' ? 'selected' : ''}>Antri (Cocok untuk Jasa/Laundry)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Kunci PIN saat Buka App</label>
+                <select id="st-pin-req" class="form-control">
+                  <option value="0" ${!st.requirePin ? 'selected' : ''}>Nonaktif (Langsung Masuk)</option>
+                  <option value="1" ${st.requirePin ? 'selected' : ''}>Aktif (Wajib Masukkan PIN)</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label class="form-label">Logo Toko (tampil di sidebar & struk)</label>
+                <div class="flex items-center gap-2">
+                  <input type="file" id="st-logo-file" accept="image/*" class="form-control" />
+                  ${st.logo ? `<button class="btn btn-outline btn-sm" id="st-logo-clear">Hapus</button>` : ''}
+                </div>
+              </div>
+              <div class="form-group full">
+                <label class="form-label">Catatan Footer Struk</label>
+                <textarea id="st-footer" class="form-control">${Utils.esc(st.footer || '')}</textarea>
+              </div>
+            </div>
+            <button class="btn btn-primary mt-3" id="st-save-btn">${icon('check')} Simpan Pengaturan</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:16px;">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Multi-User & Hak Akses</h3>
+              <button class="btn btn-primary btn-sm" id="usr-add-btn">${icon('plus')} Tambah</button>
+            </div>
+            <div class="card-body">
+              ${db.users.map((u) => `
+                <div class="list-item">
+                  <div>
+                    <div class="fw-600">${Utils.esc(u.name)}</div>
+                    <div class="muted" style="font-size:11.5px;">${u.role === 'owner' ? 'Owner / Admin' : 'Kasir'} &bull; PIN: ${'•'.repeat(4)}</div>
+                  </div>
+                  <div class="flex gap-1">
+                    <button class="btn btn-outline btn-sm" data-edit-usr="${u.id}">${icon('edit')}</button>
+                    ${db.users.length > 1 ? `<button class="btn btn-ghost btn-sm text-danger" data-del-usr="${u.id}">${icon('trash')}</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">Backup, Restore & Data Offline</h3></div>
+            <div class="card-body">
+              <div class="alert alert-info mb-3">
+                <div>
+                  <strong>Status Penyimpanan:</strong> ${Store.isServerMode() ? 'Server Lokal (file JSON + localStorage)' : 'Offline Penuh (localStorage Browser)'}<br>
+                  Simpan file backup JSON secara berkala ke Flashdisk atau Google Drive Anda.
+                </div>
+              </div>
+              <div class="flex gap-2 flex-wrap">
+                <button class="btn btn-primary" id="bk-export-btn">${icon('download')} Backup JSON</button>
+                <label class="btn btn-outline" style="cursor:pointer;">
+                  ${icon('upload')} Restore JSON
+                  <input type="file" id="bk-import-file" accept=".json,application/json" style="display:none;" />
+                </label>
+              </div>
+              <hr style="border:none;border-top:1px dashed var(--border);margin:14px 0;" />
+              <div class="muted mb-2" style="font-size:12px;">
+                Siap pakai untuk toko sungguhan? Kosongkan data contoh agar pembukuan dimulai dari nol.
+              </div>
+              <div class="flex gap-2 flex-wrap">
+                <button class="btn btn-danger" id="bk-empty-btn">${icon('trash')} Kosongkan Data (Mulai Awal)</button>
+                <button class="btn btn-outline" id="bk-reset-btn">Muat Ulang Data Contoh</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    container.querySelector('#st-save-btn').onclick = () => {
+      Store.mutate((s) => {
+        s.settings.storeName = document.getElementById('st-name').value.trim() || 'KasirKita';
+        s.settings.tagline = document.getElementById('st-tag').value.trim();
+        s.settings.address = document.getElementById('st-addr').value.trim();
+        s.settings.phone = document.getElementById('st-phone').value.trim();
+        s.settings.invoicePrefix = document.getElementById('st-prefix').value.trim().toUpperCase() || 'INV';
+        s.settings.paperSize = document.getElementById('st-paper').value;
+        s.settings.taxPercent = Math.max(0, Number(document.getElementById('st-tax').value) || 0);
+        s.settings.defaultOrderStatus = document.getElementById('st-def-status').value;
+        s.settings.requirePin = document.getElementById('st-pin-req').value === '1';
+        s.settings.footer = document.getElementById('st-footer').value;
+      });
+      App.refreshChrome();
+      Utils.toast('Pengaturan toko disimpan!', 'success');
+    };
+
+    container.querySelector('#st-logo-file').onchange = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 500 * 1024) return Utils.toast('Ukuran logo maksimal 500KB', 'warning');
+      const reader = new FileReader();
+      reader.onload = () => {
+        Store.mutate((s) => { s.settings.logo = reader.result; });
+        App.refreshChrome();
+        Utils.toast('Logo toko diperbarui!', 'success');
+        render(container);
+      };
+      reader.readAsDataURL(file);
+    };
+
+    const clrLogo = container.querySelector('#st-logo-clear');
+    if (clrLogo) clrLogo.onclick = () => {
+      Store.mutate((s) => { s.settings.logo = ''; });
+      App.refreshChrome();
+      render(container);
+    };
+
+    container.querySelector('#usr-add-btn').onclick = () => openUserModal(null);
+    container.querySelectorAll('[data-edit-usr]').forEach((b) => { b.onclick = () => openUserModal(b.dataset.editUsr); });
+    container.querySelectorAll('[data-del-usr]').forEach((b) => {
+      b.onclick = () => {
+        if (!confirm('Hapus pengguna ini?')) return;
+        Store.mutate((s) => { s.users = s.users.filter((u) => u.id !== b.dataset.delUsr); });
+        render(container);
+      };
+    });
+
+    container.querySelector('#bk-export-btn').onclick = () => {
+      Utils.downloadJSON(`backup-kasirkita-${Utils.todayISO()}.json`, Store.get());
+      Utils.toast('File backup JSON berhasil diunduh!', 'success');
+    };
+
+    container.querySelector('#bk-import-file').onchange = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          Store.replaceAll(parsed);
+          App.refreshChrome();
+          Utils.toast('Backup berhasil dipulihkan!', 'success');
+          render(container);
+        } catch (err) {
+          Utils.toast('File backup tidak valid!', 'error');
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    container.querySelector('#bk-empty-btn').onclick = () => openEmptyResetModal(container);
+
+    container.querySelector('#bk-reset-btn').onclick = () => {
+      if (!confirm('Semua data saat ini akan diganti dengan data contoh awal. Lanjutkan?')) return;
+      Store.resetDemo();
+      if (window.Views.pos && window.Views.pos.clearCart) window.Views.pos.clearCart();
+      App.refreshChrome();
+      Utils.toast('Data contoh berhasil dimuat ulang', 'info');
+      render(container);
+    };
+  }
+
+  function openEmptyResetModal(container) {
+    App.openModal({
+      title: 'Kosongkan Data untuk Penggunaan Awal',
+      body: `
+        <div class="alert alert-warning mb-3">
+          <div>
+            <strong>Perhatian:</strong> Data yang dipilih akan dihapus permanen dari browser dan database lokal. Disarankan unduh backup JSON terlebih dahulu.
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:9px;">
+          <label class="flex items-center gap-2" style="cursor:pointer;">
+            <input type="checkbox" id="rs-sales" checked />
+            <span>Hapus semua <strong>Transaksi Penjualan, Piutang & Status Pesanan</strong></span>
+          </label>
+          <label class="flex items-center gap-2" style="cursor:pointer;">
+            <input type="checkbox" id="rs-finance" checked />
+            <span>Hapus semua <strong>Pembelian Stok, Utang, Pengeluaran & Kas Manual</strong></span>
+          </label>
+          <label class="flex items-center gap-2" style="cursor:pointer;">
+            <input type="checkbox" id="rs-products" checked />
+            <span>Hapus semua <strong>Produk, Jasa, Kategori, Bahan Baku & Mutasi Stok</strong></span>
+          </label>
+          <label class="flex items-center gap-2" style="cursor:pointer;">
+            <input type="checkbox" id="rs-contacts" checked />
+            <span>Hapus semua <strong>Pelanggan & Supplier</strong> <span class="muted">(kecuali Pelanggan Umum)</span></span>
+          </label>
+          <label class="flex items-center gap-2" style="cursor:pointer;">
+            <input type="checkbox" id="rs-settings" />
+            <span>Reset juga <strong>Profil Toko, Logo & Daftar Pengguna</strong> ke default</span>
+          </label>
+        </div>
+        <div class="form-group mt-3">
+          <label class="form-label">Ketik <code>HAPUS</code> untuk konfirmasi</label>
+          <input id="rs-confirm-text" class="form-control" placeholder="HAPUS" autocomplete="off" />
+        </div>
+      `,
+      footer: `
+        <button class="btn btn-outline btn-sm" id="rs-backup-btn">${icon('download')} Backup Dulu</button>
+        <button class="btn btn-outline" onclick="App.closeModal()">Batal</button>
+        <button class="btn btn-danger" id="rs-execute-btn" disabled>${icon('trash')} Kosongkan Sekarang</button>
+      `
+    });
+
+    const confirmInput = document.getElementById('rs-confirm-text');
+    const execBtn = document.getElementById('rs-execute-btn');
+
+    confirmInput.oninput = () => {
+      execBtn.disabled = confirmInput.value.trim().toUpperCase() !== 'HAPUS';
+    };
+
+    document.getElementById('rs-backup-btn').onclick = () => {
+      Utils.downloadJSON(`backup-kasirkita-${Utils.todayISO()}.json`, Store.get());
+      Utils.toast('Backup JSON berhasil diunduh!', 'success');
+    };
+
+    execBtn.onclick = () => {
+      const opts = {
+        clearSales: document.getElementById('rs-sales').checked,
+        clearFinance: document.getElementById('rs-finance').checked,
+        clearProducts: document.getElementById('rs-products').checked,
+        clearContacts: document.getElementById('rs-contacts').checked,
+        resetSettings: document.getElementById('rs-settings').checked
+      };
+      if (!opts.clearSales && !opts.clearFinance && !opts.clearProducts && !opts.clearContacts && !opts.resetSettings) {
+        return Utils.toast('Pilih minimal satu jenis data yang ingin dikosongkan.', 'warning');
+      }
+      Store.resetEmpty(opts);
+      if (window.Views.pos && window.Views.pos.clearCart) window.Views.pos.clearCart();
+      App.closeModal();
+      App.refreshChrome();
+      Utils.toast('Data berhasil dikosongkan! Aplikasi siap digunakan dari awal.', 'success');
+      render(container);
+    };
+  }
+
+  window.Views = window.Views || {};
+  window.Views.settings = { render };
+})();

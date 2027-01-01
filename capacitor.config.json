@@ -1,0 +1,12 @@
+{
+  "appId": "com.kasirkita.pos",
+  "appName": "KasirKita POS",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#0f766e"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

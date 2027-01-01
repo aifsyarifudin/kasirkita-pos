@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>KasirKita — Aplikasi Kasir Offline</title>
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="apple-touch-icon" href="assets/icon.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/print.css" media="print" />
+</head>
+<body>
+  <!-- Splash / PIN Lock Screen -->
+  <div id="pin-screen" class="pin-screen hidden" aria-hidden="true">
+    <div class="pin-card">
+      <div class="pin-brand">
+        <div id="pin-logo" class="brand-logo-mark">KK</div>
+        <h2 id="pin-store-name">KasirKita POS</h2>
+        <p class="muted">Mode Offline &bull; Masukkan PIN Pengguna</p>
+      </div>
+      <div id="pin-user-list" class="pin-user-list"></div>
+      <div class="pin-display">
+        <div id="pin-dots" class="pin-dots">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <p id="pin-error" class="pin-error"></p>
+      </div>
+      <div class="pin-pad">
+        <button type="button" data-pin="1">1</button>
+        <button type="button" data-pin="2">2</button>
+        <button type="button" data-pin="3">3</button>
+        <button type="button" data-pin="4">4</button>
+        <button type="button" data-pin="5">5</button>
+        <button type="button" data-pin="6">6</button>
+        <button type="button" data-pin="7">7</button>
+        <button type="button" data-pin="8">8</button>
+        <button type="button" data-pin="9">9</button>
+        <button type="button" data-pin="clear" class="pin-fn">Hapus</button>
+        <button type="button" data-pin="0">0</button>
+        <button type="button" data-pin="back" class="pin-fn">&larr;</button>
+      </div>
+      <p class="pin-hint muted">PIN default: Owner <code>1234</code> &bull; Kasir <code>0000</code></p>
+    </div>
+  </div>
+
+  <!-- App Shell -->
+  <div id="app" class="app-shell">
+    <!-- Mobile Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <div id="sidebar-logo" class="brand-logo-mark">KK</div>
+        <div class="brand-text">
+          <div id="sidebar-store-name" class="brand-name">KasirKita</div>
+          <div class="brand-sub">POS Offline &bull; v1.2</div>
+        </div>
+        <button id="sidebar-close-btn" class="icon-btn mobile-only" aria-label="Tutup Menu"></button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <!-- Populated by app.js -->
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="storage-pill" id="storage-indicator" title="Status penyimpanan lokal">
+          <span class="dot"></span>
+          <span id="storage-label">Offline Lokal</span>
+        </div>
+        <button id="switch-user-btn" class="user-card" title="Ganti Pengguna / Kunci PIN">
+          <div class="user-avatar" id="sidebar-user-avatar">O</div>
+          <div class="user-meta">
+            <div class="user-name" id="sidebar-user-name">Owner</div>
+            <div class="user-role" id="sidebar-user-role">Pemilik</div>
+          </div>
+          <span id="sidebar-user-icon" class="user-switch-icon"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-toggle-btn" class="icon-btn mobile-only" aria-label="Buka Menu"></button>
+          <div class="page-heading">
+            <h1 id="page-title">Kasir</h1>
+            <p id="page-subtitle" class="muted hide-xs">Transaksi penjualan cepat &amp; pesanan</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div id="topbar-date" class="topbar-date hide-sm"></div>
+          <button id="quick-new-sale-btn" class="btn btn-primary btn-sm hide-xs">
+            <span class="btn-icon" id="quick-sale-icon"></span>
+            <span>Kasir</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="view-container" class="view-container">
+        <!-- Active view rendered here -->
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav id="bottom-nav" class="bottom-nav mobile-only">
+      <!-- Populated by app.js -->
+    </nav>
+  </div>
+
+  <!-- Generic Modal Root -->
+  <div id="modal-root" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div id="modal-dialog" class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-title">Judul</h3>
+        <button id="modal-close-btn" class="icon-btn" aria-label="Tutup">&times;</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Printable Area (Thermal Receipt & Reports) -->
+  <div id="print-area" class="print-area"></div>
+
+  <!-- Scripts (No ES modules so file:// works seamlessly offline in all browsers) -->
+  <script src="js/icons.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/store.js?v=3"></script>
+  <script src="js/receipt.js"></script>
+  <script src="js/views/dashboard.js"></script>
+  <script src="js/views/pos.js?v=3"></script>
+  <script src="js/views/orders.js"></script>
+  <script src="js/views/products.js"></script>
+  <script src="js/views/finance.js"></script>
+  <script src="js/views/contacts.js"></script>
+  <script src="js/views/reports.js"></script>
+  <script src="js/views/settings.js?v=3"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
