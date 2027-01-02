@@ -113,7 +113,28 @@ jobs:
           print("Android launcher icons updated.")
           EOF
 
-      - name: Inject MainActivity.java (Print & RawBT Bridge)
+      - name: Add Bluetooth permissions to AndroidManifest.xml
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />',
+          ]
+          insert = "\n".join("    " + p for p in perms if p not in txt)
+          if insert:
+              txt = txt.replace("<application", insert + "\n    <application", 1)
+              manifest.write_text(txt, encoding="utf-8")
+              print("Bluetooth permissions added.")
+          else:
+              print("Bluetooth permissions already present.")
+          PY
+
+      - name: Inject MainActivity.java (Print, RawBT & Direct Bluetooth Bridge)
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -124,21 +145,40 @@ jobs:
           code = textwrap.dedent("""\
           package com.kasirkita.pos;
 
+          import android.Manifest;
+          import android.bluetooth.BluetoothAdapter;
+          import android.bluetooth.BluetoothDevice;
+          import android.bluetooth.BluetoothSocket;
           import android.content.Context;
           import android.content.Intent;
+          import android.content.pm.PackageManager;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
           import android.print.PrintAttributes;
           import android.print.PrintDocumentAdapter;
           import android.print.PrintManager;
+          import android.util.Base64;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import android.widget.Toast;
 
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+
           import com.getcapacitor.BridgeActivity;
 
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.OutputStream;
+          import java.util.Set;
+          import java.util.UUID;
+
           public class MainActivity extends BridgeActivity {
+              private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+              private static final int REQ_BT = 1001;
               private WebView printWebView;
 
               @Override
@@ -160,6 +200,22 @@ jobs:
                           wv.removeJavascriptInterface("KasirKitaPrint");
                           wv.addJavascriptInterface(new PrintBridge(), "KasirKitaPrint");
                       });
+                  }
+              }
+
+              private boolean hasBtPermission() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      return ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                              == PackageManager.PERMISSION_GRANTED;
+                  }
+                  return true;
+              }
+
+              private void requestBtPermission() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      ActivityCompat.requestPermissions(this,
+                              new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN},
+                              REQ_BT);
                   }
               }
 
@@ -214,6 +270,76 @@ jobs:
                           }
                       });
                       return true;
+                  }
+
+                  @JavascriptInterface
+                  public String listBluetoothPrinters() {
+                      JSONArray arr = new JSONArray();
+                      try {
+                          if (!hasBtPermission()) {
+                              runOnUiThread(() -> {
+                                  requestBtPermission();
+                                  Toast.makeText(MainActivity.this, "Izinkan akses Perangkat Terdekat (Bluetooth), lalu coba lagi.", Toast.LENGTH_LONG).show();
+                              });
+                              return arr.toString();
+                          }
+                          BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                          if (adapter == null || !adapter.isEnabled()) {
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Aktifkan Bluetooth terlebih dahulu.", Toast.LENGTH_SHORT).show());
+                              return arr.toString();
+                          }
+                          Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                          for (BluetoothDevice d : bonded) {
+                              JSONObject obj = new JSONObject();
+                              obj.put("name", d.getName() != null ? d.getName() : "Printer");
+                              obj.put("address", d.getAddress());
+                              arr.put(obj);
+                          }
+                      } catch (Exception e) {
+                          runOnUiThread(() -> Toast.makeText(MainActivity.this, "Gagal membaca printer: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                      }
+                      return arr.toString();
+                  }
+
+                  @JavascriptInterface
+                  public void printBluetooth(final String macAddress, final String base64Text) {
+                      new Thread(() -> {
+                          BluetoothSocket socket = null;
+                          try {
+                              if (!hasBtPermission()) {
+                                  runOnUiThread(() -> {
+                                      requestBtPermission();
+                                      Toast.makeText(MainActivity.this, "Izinkan akses Bluetooth lalu tekan cetak lagi.", Toast.LENGTH_LONG).show();
+                                  });
+                                  return;
+                              }
+                              BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                              if (adapter == null || !adapter.isEnabled()) {
+                                  runOnUiThread(() -> Toast.makeText(MainActivity.this, "Bluetooth belum aktif.", Toast.LENGTH_SHORT).show());
+                                  return;
+                              }
+                              BluetoothDevice device = adapter.getRemoteDevice(macAddress);
+                              socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                              adapter.cancelDiscovery();
+                              socket.connect();
+
+                              byte[] data = Base64.decode(base64Text, Base64.DEFAULT);
+                              OutputStream os = socket.getOutputStream();
+                              // Init ESC/POS printer + kirim teks + feed kertas
+                              os.write(new byte[]{0x1B, 0x40});
+                              os.write(data);
+                              os.write(new byte[]{0x0A, 0x0A, 0x0A});
+                              os.flush();
+
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Struk berhasil dikirim ke printer.", Toast.LENGTH_SHORT).show());
+                          } catch (Exception e) {
+                              runOnUiThread(() -> Toast.makeText(MainActivity.this, "Gagal cetak Bluetooth: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                          } finally {
+                              try {
+                                  if (socket != null) socket.close();
+                              } catch (Exception ignored) {}
+                          }
+                      }).start();
                   }
               }
           }
