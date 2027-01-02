@@ -1,4 +1,30 @@
 (function () {
+  const BT_KEY = 'kk_bt_printer';
+
+  function getSavedPrinter() {
+    try {
+      const raw = localStorage.getItem(BT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function savePrinter(printer) {
+    try {
+      if (printer) localStorage.setItem(BT_KEY, JSON.stringify(printer));
+      else localStorage.removeItem(BT_KEY);
+    } catch (e) {}
+  }
+
+  function hasDirectBT() {
+    return !!(
+      window.KasirKitaPrint &&
+      typeof window.KasirKitaPrint.listBluetoothPrinters === 'function' &&
+      typeof window.KasirKitaPrint.printBluetooth === 'function'
+    );
+  }
+
   function buildPlainText(sale) {
     const db = Store.get();
     const st = db.settings;
@@ -149,6 +175,79 @@
     window.location.href = `rawbt:base64,${b64}`;
   }
 
+  function openBluetoothPicker(onPicked) {
+    if (!hasDirectBT()) {
+      Utils.toast('Fitur cetak Bluetooth langsung hanya tersedia di aplikasi APK.', 'info');
+      return;
+    }
+    let printers = [];
+    try {
+      printers = JSON.parse(window.KasirKitaPrint.listBluetoothPrinters() || '[]');
+    } catch (e) {
+      printers = [];
+    }
+
+    if (!printers.length) {
+      Utils.toast('Printer belum ditemukan. Pastikan Bluetooth aktif & printer sudah di-pair di Pengaturan HP.', 'info');
+      return;
+    }
+
+    const saved = getSavedPrinter();
+    const listHtml = printers.map((p, idx) => {
+      const isSelected = saved && saved.address === p.address;
+      return `
+        <button type="button" class="btn ${isSelected ? 'btn-primary' : 'btn-outline'} btn-sm bt-pick-btn" data-idx="${idx}" style="width:100%;justify-content:space-between;margin-bottom:8px;">
+          <span>${Utils.esc(p.name)}</span>
+          <span style="font-size:11px;opacity:.75;">${Utils.esc(p.address)}${isSelected ? ' ✓' : ''}</span>
+        </button>
+      `;
+    }).join('');
+
+    App.openModal({
+      title: 'Pilih Printer Bluetooth',
+      size: 'sm',
+      body: `
+        <p class="muted" style="font-size:12px;margin-top:0;">Pilih printer thermal yang sudah di-pair di pengaturan Bluetooth HP:</p>
+        <div>${listHtml}</div>
+      `,
+      footer: `<button class="btn btn-outline btn-sm" id="bt-cancel-btn">Tutup</button>`
+    });
+
+    document.getElementById('bt-cancel-btn').onclick = () => {
+      if (typeof onPicked === 'function') onPicked(null);
+    };
+
+    document.querySelectorAll('.bt-pick-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const p = printers[Number(btn.dataset.idx)];
+        savePrinter(p);
+        Utils.toast(`Printer dipilih: ${p.name}`, 'success');
+        if (typeof onPicked === 'function') onPicked(p);
+      };
+    });
+  }
+
+  function printDirectBT(sale, forcePick = false) {
+    if (!hasDirectBT()) {
+      Utils.toast('Fitur cetak Bluetooth langsung hanya tersedia di aplikasi APK.', 'info');
+      return;
+    }
+    const saved = getSavedPrinter();
+    if (!saved || !saved.address || forcePick) {
+      openBluetoothPicker((picked) => {
+        if (picked && picked.address) {
+          const plain = buildPlainText(sale).replace(/\*/g, '') + '\n';
+          window.KasirKitaPrint.printBluetooth(picked.address, Utils.utf8ToBase64(plain));
+        }
+        show(sale.id);
+      });
+      return;
+    }
+    const plain = buildPlainText(sale).replace(/\*/g, '') + '\n';
+    Utils.toast(`Mencetak ke ${saved.name}...`, 'info');
+    window.KasirKitaPrint.printBluetooth(saved.address, Utils.utf8ToBase64(plain));
+  }
+
   function show(saleId) {
     const db = Store.get();
     const sale = db.sales.find((s) => s.id === saleId);
@@ -156,6 +255,8 @@
     const customer = db.customers.find((c) => c.id === sale.customerId);
     const waPhone = Utils.normalizePhoneWA(customer ? customer.phone : '');
     const html = buildHTML(sale);
+    const canDirectBT = hasDirectBT();
+    const savedPrinter = getSavedPrinter();
     const hasBridgeRawBT = !!(window.KasirKitaPrint && typeof window.KasirKitaPrint.openRawBT === 'function');
     const showRawBT = hasBridgeRawBT || (Utils && typeof Utils.isNativeApp === 'function' && Utils.isNativeApp());
 
@@ -167,18 +268,31 @@
           ${html}
         </div>
         <p class="muted text-center mt-2" style="font-size:11.5px;margin-bottom:0;">
-          Format thermal ${db.settings.paperSize === '80' ? '80mm' : '58mm'} &bull; ${showRawBT ? 'Pilih Cetak / PDF atau Thermal (RawBT)' : 'Siap cetak printer mini Bluetooth/USB'}
+          Format thermal ${db.settings.paperSize === '80' ? '80mm' : '58mm'}
+          ${canDirectBT && savedPrinter ? ` &bull; Printer: <b>${Utils.esc(savedPrinter.name)}</b> (<a href="#" id="rcp-change-bt">Ganti</a>)` : ''}
         </p>
       `,
       footer: `
         <button class="btn btn-outline btn-sm" id="rcp-copy-btn">${icon('copy')} Salin Teks</button>
         <button class="btn btn-whatsapp btn-sm" id="rcp-wa-btn">${icon('whatsapp')} Kirim WA</button>
         ${showRawBT ? `<button class="btn btn-soft btn-sm" id="rcp-rawbt-btn">${icon('printer')} RawBT</button>` : ''}
-        <button class="btn btn-primary btn-sm" id="rcp-print-btn">${icon('printer')} Cetak Struk</button>
+        ${canDirectBT ? `<button class="btn btn-primary btn-sm" id="rcp-bt-btn">${icon('printer')} Cetak BT</button>` : ''}
+        <button class="btn btn-primary btn-sm" id="rcp-print-btn">${icon('printer')} Cetak / PDF</button>
       `
     });
 
     document.getElementById('rcp-print-btn').onclick = () => printReceipt(sale);
+    const btBtn = document.getElementById('rcp-bt-btn');
+    if (btBtn) {
+      btBtn.onclick = () => printDirectBT(sale, false);
+    }
+    const changeBtLink = document.getElementById('rcp-change-bt');
+    if (changeBtLink) {
+      changeBtLink.onclick = (e) => {
+        e.preventDefault();
+        openBluetoothPicker(() => show(sale.id));
+      };
+    }
     const rawbtBtn = document.getElementById('rcp-rawbt-btn');
     if (rawbtBtn) {
       rawbtBtn.onclick = () => sendToRawBT(sale);
@@ -195,5 +309,5 @@
     };
   }
 
-  window.Receipt = { show, printReceipt, buildPlainText };
+  window.Receipt = { show, printReceipt, printDirectBT, buildPlainText };
 })();
