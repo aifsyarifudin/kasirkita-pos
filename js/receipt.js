@@ -275,7 +275,6 @@
       footer: `
         <button class="btn btn-outline btn-sm" id="rcp-copy-btn">${icon('copy')} Salin Teks</button>
         <button class="btn btn-whatsapp btn-sm" id="rcp-wa-btn">${icon('whatsapp')} Kirim WA</button>
-        ${showRawBT ? `<button class="btn btn-soft btn-sm" id="rcp-rawbt-btn">${icon('printer')} RawBT</button>` : ''}
         ${canDirectBT ? `<button class="btn btn-primary btn-sm" id="rcp-bt-btn">${icon('printer')} Cetak BT</button>` : ''}
         <button class="btn btn-primary btn-sm" id="rcp-print-btn">${icon('printer')} Cetak / PDF</button>
       `
