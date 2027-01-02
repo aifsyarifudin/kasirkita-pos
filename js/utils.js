@@ -113,7 +113,6 @@
     const cap = window.Capacitor;
     const Plugins = cap && cap.Plugins ? cap.Plugins : {};
 
-    // Jalur 1: Capacitor Filesystem + Share
     if (Plugins.Filesystem) {
       try {
         const res = await Plugins.Filesystem.writeFile({
@@ -139,7 +138,6 @@
       }
     }
 
-    // Jalur 2: Bridge Android khusus (KasirKitaPrint)
     if (window.KasirKitaPrint && typeof window.KasirKitaPrint.saveFile === 'function') {
       try {
         window.KasirKitaPrint.saveFile(filename, content, mimeType);
@@ -152,25 +150,53 @@
     return false;
   }
 
+  async function saveBinaryFileNative(filename, base64Data, mimeType) {
+    const cap = window.Capacitor;
+    const Plugins = cap && cap.Plugins ? cap.Plugins : {};
+
+    if (Plugins.Filesystem) {
+      try {
+        const res = await Plugins.Filesystem.writeFile({
+          path: filename,
+          data: base64Data,
+          directory: 'DOCUMENTS'
+        });
+        if (Plugins.Share) {
+          await Plugins.Share.share({
+            title: filename,
+            url: res.uri,
+            dialogTitle: 'Simpan atau Bagikan File Excel'
+          });
+        } else {
+          toast(`Disimpan di Dokumen: ${filename}`, 'success');
+        }
+        return true;
+      } catch (err) {
+        console.error('Filesystem binary write error:', err);
+        toast('Gagal menyimpan file Excel: ' + (err.message || err), 'error');
+        return false;
+      }
+    }
+
+    return false;
+  }
+
   function printDocument(html, opts = {}) {
     const jobName = opts.jobName || 'Dokumen-KasirKita';
     const css = opts.css || '';
     const bodyClass = opts.bodyClass || '';
 
-    // Jalur 1: Bridge Android (KasirKitaPrint)
     if (window.KasirKitaPrint && typeof window.KasirKitaPrint.printHtml === 'function') {
       const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(jobName)}</title><style>${css}</style></head><body class="${esc(bodyClass)}">${html}</body></html>`;
       window.KasirKitaPrint.printHtml(fullHtml, jobName);
       return;
     }
 
-    // Jalur 2: Mode APK tapi bridge belum tersedia
     if (isNativeApp()) {
-      toast('Gunakan tombol RawBT (thermal) atau salin teks untuk cetak di mode APK.', 'info');
+      toast('Gunakan tombol Cetak BT atau salin teks untuk cetak di mode APK.', 'info');
       return;
     }
 
-    // Jalur 3: Browser desktop/HP biasa
     const area = document.getElementById('print-area');
     if (area) {
       area.innerHTML = html;
@@ -208,6 +234,49 @@
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  function applyNumberFormats(ws, numCols, fmt = '#,##0') {
+    if (!ws || !ws['!ref']) return;
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    for (let r = range.s.r + 1; r <= range.e.r; r++) {
+      numCols.forEach((c) => {
+        const addr = XLSX.utils.encode_cell({ r, c });
+        const cell = ws[addr];
+        if (cell && typeof cell.v === 'number') {
+          cell.t = 'n';
+          cell.z = fmt;
+        }
+      });
+    }
+  }
+
+  async function exportExcel(filename, sheets) {
+    if (typeof XLSX === 'undefined') {
+      toast('Library Excel (XLSX) belum termuat. Periksa koneksi atau index.html.', 'error');
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    sheets.forEach((sh) => {
+      const ws = XLSX.utils.aoa_to_sheet(sh.data);
+      if (Array.isArray(sh.cols)) ws['!cols'] = sh.cols.map((wch) => ({ wch }));
+      if (Array.isArray(sh.merges)) ws['!merges'] = sh.merges;
+      if (Array.isArray(sh.numCols)) applyNumberFormats(ws, sh.numCols, sh.numFmt || '#,##0');
+      if (typeof sh.decorate === 'function') sh.decorate(ws, XLSX);
+      XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
+    });
+
+    if (isNativeApp()) {
+      const b64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
+      const saved = await saveBinaryFileNative(
+        filename,
+        b64,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      if (saved) return;
+    }
+
+    XLSX.writeFile(wb, filename);
   }
 
   async function downloadJSON(filename, obj) {
@@ -331,6 +400,7 @@
     utf8ToBase64,
     printDocument,
     exportCSV,
+    exportExcel,
     downloadJSON,
     copyText,
     statusBadge,
