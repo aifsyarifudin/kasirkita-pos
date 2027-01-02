@@ -25,6 +25,10 @@
     );
   }
 
+  function isNativeShell() {
+    return !!(Utils && typeof Utils.isNativeApp === 'function' && Utils.isNativeApp());
+  }
+
   function buildPlainText(sale) {
     const db = Store.get();
     const st = db.settings;
@@ -165,19 +169,9 @@
     }, 300);
   }
 
-  function sendToRawBT(sale) {
-    const plain = buildPlainText(sale).replace(/\*/g, '') + '\n\n\n';
-    const b64 = Utils.utf8ToBase64(plain);
-    if (window.KasirKitaPrint && typeof window.KasirKitaPrint.openRawBT === 'function') {
-      window.KasirKitaPrint.openRawBT(b64);
-      return;
-    }
-    window.location.href = `rawbt:base64,${b64}`;
-  }
-
   function openBluetoothPicker(onPicked) {
     if (!hasDirectBT()) {
-      Utils.toast('Fitur cetak Bluetooth langsung hanya tersedia di aplikasi APK.', 'info');
+      Utils.toast('Bridge Bluetooth belum siap. Coba tutup lalu buka ulang struk.', 'info');
       return;
     }
     let printers = [];
@@ -229,7 +223,7 @@
 
   function printDirectBT(sale, forcePick = false) {
     if (!hasDirectBT()) {
-      Utils.toast('Fitur cetak Bluetooth langsung hanya tersedia di aplikasi APK.', 'info');
+      Utils.toast('Bridge Bluetooth belum siap. Coba buka ulang struk atau gunakan Cetak / PDF.', 'info');
       return;
     }
     const saved = getSavedPrinter();
@@ -255,10 +249,8 @@
     const customer = db.customers.find((c) => c.id === sale.customerId);
     const waPhone = Utils.normalizePhoneWA(customer ? customer.phone : '');
     const html = buildHTML(sale);
-    const canDirectBT = hasDirectBT();
+    const canDirectBT = hasDirectBT() || isNativeShell();
     const savedPrinter = getSavedPrinter();
-    const hasBridgeRawBT = !!(window.KasirKitaPrint && typeof window.KasirKitaPrint.openRawBT === 'function');
-    const showRawBT = hasBridgeRawBT || (Utils && typeof Utils.isNativeApp === 'function' && Utils.isNativeApp());
 
     App.openModal({
       title: `Struk ${sale.invoice}`,
@@ -269,7 +261,7 @@
         </div>
         <p class="muted text-center mt-2" style="font-size:11.5px;margin-bottom:0;">
           Format thermal ${db.settings.paperSize === '80' ? '80mm' : '58mm'}
-          ${canDirectBT && savedPrinter ? ` &bull; Printer: <b>${Utils.esc(savedPrinter.name)}</b> (<a href="#" id="rcp-change-bt">Ganti</a>)` : ''}
+          ${hasDirectBT() && savedPrinter ? ` &bull; Printer: <b>${Utils.esc(savedPrinter.name)}</b> (<a href="#" id="rcp-change-bt">Ganti</a>)` : ''}
         </p>
       `,
       footer: `
@@ -291,10 +283,6 @@
         e.preventDefault();
         openBluetoothPicker(() => show(sale.id));
       };
-    }
-    const rawbtBtn = document.getElementById('rcp-rawbt-btn');
-    if (rawbtBtn) {
-      rawbtBtn.onclick = () => sendToRawBT(sale);
     }
     document.getElementById('rcp-copy-btn').onclick = () => {
       Utils.copyText(buildPlainText(sale)).then((ok) => {
