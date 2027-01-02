@@ -28,9 +28,22 @@
     const totalExp = expenses.reduce((s, x) => s + Number(x.amount || 0), 0);
     const netProfit = grossProfit - totalExp;
     const piutang = sales.reduce((s, x) => s + Number(x.remainingAmount || 0), 0);
-    const stockAsset = db.products
-      .filter((p) => p.type !== 'jasa')
-      .reduce((s, p) => s + Number(p.stock || 0) * Number(p.cost || 0), 0);
+    const uangMasuk = sales.reduce((s, x) => {
+      const paid = (x.payments || []).reduce((pSum, p) => pSum + Number(p.amount || 0), 0);
+      return s + (paid > 0 ? paid : Number(x.paidAmount || 0));
+    }, 0);
+    const saldoUang = uangMasuk - totalExp;
+
+    const physicalProducts = db.products.filter((p) => p.type !== 'jasa');
+    const totalStockQty = physicalProducts.reduce((s, p) => s + Number(p.stock || 0), 0);
+    const stockAsset = physicalProducts.reduce(
+      (s, p) => s + Number(p.stock || 0) * Number(p.cost || 0),
+      0
+    );
+    const stockSellValue = physicalProducts.reduce(
+      (s, p) => s + Number(p.stock || 0) * Number(p.price || 0),
+      0
+    );
 
     // Top Products
     const prodStats = {};
@@ -81,7 +94,8 @@
             <span class="muted">s/d</span>
             <input type="date" id="rp-to" class="form-control" style="width:auto;" value="${dateTo}" />
           ` : ''}
-          <button class="btn btn-outline btn-sm" id="rp-csv-btn">${icon('download')} Export CSV</button>
+          <button class="btn btn-outline btn-sm" id="rp-csv-btn">${icon('download')} Export Penjualan</button>
+          <button class="btn btn-outline btn-sm" id="rp-finance-csv-btn">${icon('download')} Export Keuangan</button>
           <button class="btn btn-primary btn-sm" id="rp-print-btn">${icon('printer')} Cetak Laporan</button>
         </div>
       </div>
@@ -100,7 +114,7 @@
           <div class="kpi-icon green">${icon('chart')}</div>
         </div>
         <div class="kpi-card">
-          <div><div class="kpi-label">Nilai Aset Stok</div><div class="kpi-value">${Utils.rupiah(stockAsset)}</div><div class="kpi-sub">Piutang periode: ${Utils.rupiah(piutang)}</div></div>
+          <div><div class="kpi-label">Nilai Aset Stok</div><div class="kpi-value">${Utils.rupiah(stockAsset)}</div><div class="kpi-sub">${totalStockQty} unit &bull; Piutang: ${Utils.rupiah(piutang)}</div></div>
           <div class="kpi-icon amber">${icon('products')}</div>
         </div>
       </div>
@@ -152,6 +166,8 @@
             <div class="list-item"><strong>Laba Kotor</strong><strong>${Utils.rupiah(grossProfit)}</strong></div>
             <div class="list-item"><span>Beban Pengeluaran Operasional</span><strong class="text-danger">-${Utils.rupiah(totalExp)}</strong></div>
             <div class="list-item" style="font-size:15px;"><strong>Laba Bersih</strong><strong class="${netProfit >= 0 ? 'text-success' : 'text-danger'}">${Utils.rupiah(netProfit)}</strong></div>
+            <div class="list-item"><span>Uang Masuk (Terbayar)</span><strong class="text-success">${Utils.rupiah(uangMasuk)}</strong></div>
+            <div class="list-item"><span>Saldo Uang (Masuk - Beban)</span><strong>${Utils.rupiah(saldoUang)}</strong></div>
           </div>
         </div>
       </div>
@@ -163,6 +179,7 @@
     if (rf) rf.onchange = () => { dateFrom = rf.value; render(container); };
     if (rt) rt.onchange = () => { dateTo = rt.value; render(container); };
 
+    // 1. Export Laporan Penjualan (CSV / Excel)
     container.querySelector('#rp-csv-btn').onclick = () => {
       Utils.exportCSV(
         `laporan-penjualan-${from}-${to}.csv`,
@@ -173,7 +190,49 @@
           s.paymentStatus, s.paymentMethod, s.remainingAmount, s.orderStatus
         ])
       );
-      Utils.toast('Laporan CSV berhasil diunduh!', 'success');
+      Utils.toast('Laporan penjualan berhasil diekspor!', 'success');
+    };
+
+    // 2. Export Laporan Keuangan & Stok (CSV / Excel)
+    container.querySelector('#rp-finance-csv-btn').onclick = () => {
+      const rows = [
+        ['Periode', `${from} s/d ${to}`, ''],
+        ['', '', ''],
+        ['RINGKASAN STOK', 'Nilai', 'Keterangan'],
+        ['Jumlah Stok (Total Unit)', totalStockQty, `${physicalProducts.length} jenis produk fisik`],
+        ['Nominal di Stok (Harga Modal)', stockAsset, 'Total stok x harga modal'],
+        ['Nominal di Stok (Estimasi Harga Jual)', stockSellValue, 'Total stok x harga jual'],
+        ['', '', ''],
+        ['RINGKASAN UANG & LABA RUGI', 'Nilai (Rp)', 'Keterangan'],
+        ['Omzet Penjualan', omzet, `${sales.length} transaksi`],
+        ['Nominal Uang Masuk (Terbayar)', uangMasuk, 'Pembayaran masuk pada periode'],
+        ['Beban Pengeluaran Operasional', totalExp, `${expenses.length} catatan pengeluaran`],
+        ['Saldo Uang Bersih (Uang Masuk - Beban)', saldoUang, 'Posisi uang kas bersih periode'],
+        ['Sisa Piutang (Belum Lunas)', piutang, 'Tagihan pelanggan belum dibayar'],
+        ['Total Modal Barang Terjual (HPP)', hpp, ''],
+        ['Laba Kotor', grossProfit, 'Omzet - HPP'],
+        ['Laba Bersih', netProfit, 'Laba Kotor - Beban Operasional'],
+        ['', '', ''],
+        ['RINCIAN STOK PRODUK', 'Jumlah Stok', 'Harga Modal | Harga Jual | Nominal Modal | Nominal Jual'],
+      ];
+
+      physicalProducts.forEach((p) => {
+        const qty = Number(p.stock || 0);
+        const cost = Number(p.cost || 0);
+        const price = Number(p.price || 0);
+        rows.push([
+          p.name,
+          qty,
+          `Modal: ${cost} | Jual: ${price} | Nilai Modal: ${qty * cost} | Nilai Jual: ${qty * price}`
+        ]);
+      });
+
+      Utils.exportCSV(
+        `laporan-keuangan-${from}-${to}.csv`,
+        ['Komponen', 'Nilai', 'Keterangan'],
+        rows
+      );
+      Utils.toast('Laporan keuangan berhasil diekspor!', 'success');
     };
 
     container.querySelector('#rp-print-btn').onclick = () => {
