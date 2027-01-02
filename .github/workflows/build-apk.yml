@@ -196,10 +196,7 @@ jobs:
               private void attachPrintBridge() {
                   if (getBridge() != null && getBridge().getWebView() != null) {
                       WebView wv = getBridge().getWebView();
-                      wv.post(() -> {
-                          wv.removeJavascriptInterface("KasirKitaPrint");
-                          wv.addJavascriptInterface(new PrintBridge(), "KasirKitaPrint");
-                      });
+                      wv.addJavascriptInterface(new PrintBridge(), "KasirKitaPrint");
                   }
               }
 
