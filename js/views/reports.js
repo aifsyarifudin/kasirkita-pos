@@ -94,8 +94,7 @@
             <span class="muted">s/d</span>
             <input type="date" id="rp-to" class="form-control" style="width:auto;" value="${dateTo}" />
           ` : ''}
-          <button class="btn btn-outline btn-sm" id="rp-csv-btn">${icon('download')} Export Penjualan</button>
-          <button class="btn btn-outline btn-sm" id="rp-finance-csv-btn">${icon('download')} Export Keuangan</button>
+          <button class="btn btn-outline btn-sm" id="rp-excel-btn">${icon('download')} Export Excel (.xlsx)</button>
           <button class="btn btn-primary btn-sm" id="rp-print-btn">${icon('printer')} Cetak Laporan</button>
         </div>
       </div>
@@ -179,60 +178,85 @@
     if (rf) rf.onchange = () => { dateFrom = rf.value; render(container); };
     if (rt) rt.onchange = () => { dateTo = rt.value; render(container); };
 
-    // 1. Export Laporan Penjualan (CSV / Excel)
-    container.querySelector('#rp-csv-btn').onclick = () => {
-      Utils.exportCSV(
-        `laporan-penjualan-${from}-${to}.csv`,
-        ['No Nota', 'Tanggal', 'Pelanggan', 'Kasir', 'Subtotal', 'Diskon', 'Pajak', 'Total', 'Modal', 'Laba Kotor', 'Status Bayar', 'Metode', 'Sisa Piutang', 'Progres'],
-        sales.map((s) => [
+    container.querySelector('#rp-excel-btn').onclick = () => {
+      const sheetPenjualan = [
+        ['No Nota', 'Tanggal', 'Pelanggan', 'Kasir', 'Subtotal', 'Diskon', 'Pajak', 'Total', 'Modal (HPP)', 'Laba Kotor', 'Status Bayar', 'Metode', 'Sisa Piutang', 'Progres'],
+        ...sales.map((s) => [
           s.invoice, Utils.formatDate(s.date, true), s.customerName, s.cashier,
-          s.subtotal, s.discount, s.tax, s.total, s.totalCost, (s.total - s.totalCost),
-          s.paymentStatus, s.paymentMethod, s.remainingAmount, s.orderStatus
+          Number(s.subtotal || 0), Number(s.discount || 0), Number(s.tax || 0),
+          Number(s.total || 0), Number(s.totalCost || 0),
+          Number(s.total || 0) - Number(s.totalCost || 0),
+          s.paymentStatus, s.paymentMethod, Number(s.remainingAmount || 0), s.orderStatus
         ])
-      );
-      Utils.toast('Laporan penjualan berhasil diekspor!', 'success');
-    };
+      ];
 
-    // 2. Export Laporan Keuangan & Stok (CSV / Excel)
-    container.querySelector('#rp-finance-csv-btn').onclick = () => {
-      const rows = [
+      const sheetKeuangan = [
+        ['Komponen', 'Nilai', 'Keterangan'],
         ['Periode', `${from} s/d ${to}`, ''],
         ['', '', ''],
-        ['RINGKASAN STOK', 'Nilai', 'Keterangan'],
         ['Jumlah Stok (Total Unit)', totalStockQty, `${physicalProducts.length} jenis produk fisik`],
         ['Nominal di Stok (Harga Modal)', stockAsset, 'Total stok x harga modal'],
-        ['Nominal di Stok (Estimasi Harga Jual)', stockSellValue, 'Total stok x harga jual'],
+        ['Nominal di Stok (Harga Jual)', stockSellValue, 'Total stok x harga jual'],
         ['', '', ''],
-        ['RINGKASAN UANG & LABA RUGI', 'Nilai (Rp)', 'Keterangan'],
         ['Omzet Penjualan', omzet, `${sales.length} transaksi`],
         ['Nominal Uang Masuk (Terbayar)', uangMasuk, 'Pembayaran masuk pada periode'],
         ['Beban Pengeluaran Operasional', totalExp, `${expenses.length} catatan pengeluaran`],
-        ['Saldo Uang Bersih (Uang Masuk - Beban)', saldoUang, 'Posisi uang kas bersih periode'],
-        ['Sisa Piutang (Belum Lunas)', piutang, 'Tagihan pelanggan belum dibayar'],
-        ['Total Modal Barang Terjual (HPP)', hpp, ''],
+        ['Saldo Uang Bersih', saldoUang, 'Uang Masuk - Beban Operasional'],
+        ['Sisa Piutang (Belum Lunas)', piutang, 'Tagihan belum dibayar'],
+        ['Total Modal Terjual (HPP)', hpp, ''],
         ['Laba Kotor', grossProfit, 'Omzet - HPP'],
-        ['Laba Bersih', netProfit, 'Laba Kotor - Beban Operasional'],
-        ['', '', ''],
-        ['RINCIAN STOK PRODUK', 'Jumlah Stok', 'Harga Modal | Harga Jual | Nominal Modal | Nominal Jual'],
+        ['Laba Bersih', netProfit, 'Laba Kotor - Beban Operasional']
       ];
 
-      physicalProducts.forEach((p) => {
-        const qty = Number(p.stock || 0);
-        const cost = Number(p.cost || 0);
-        const price = Number(p.price || 0);
-        rows.push([
-          p.name,
-          qty,
-          `Modal: ${cost} | Jual: ${price} | Nilai Modal: ${qty * cost} | Nilai Jual: ${qty * price}`
-        ]);
-      });
+      const uangCash = Math.max(0, saldoUang);
+      const totalNilaiBuku = stockAsset;
+      const grandTotalAkhir = uangCash + totalNilaiBuku;
 
-      Utils.exportCSV(
-        `laporan-keuangan-${from}-${to}.csv`,
-        ['Komponen', 'Nilai', 'Keterangan'],
-        rows
-      );
-      Utils.toast('Laporan keuangan berhasil diekspor!', 'success');
+      const sheetStokData = [
+        ['No.', 'Uraian', 'Jumlah Ex.', 'Harga satuan Rp.', 'Jumlah', 'Total', 'Keterangan'],
+        ['', 'Jumlah uang di akhir Tahun', '', '', '', grandTotalAkhir, ''],
+        ['', 'a. Uang Cash', '', '', uangCash, '', ''],
+        ['', 'b. Uang pada Buku :', '', '', '', '', ''],
+        ...physicalProducts.map((p, idx) => {
+          const qty = Number(p.stock || 0);
+          const cost = Number(p.cost || 0);
+          return [idx + 1, p.name, qty, cost, qty * cost, '', p.unit || ''];
+        }),
+        ['', 'JUMLAH', '', '', totalNilaiBuku, '', ''],
+        ['', 'JUMLAH TOTAL Rp.', '', '', '', grandTotalAkhir, '']
+      ];
+
+      const rowJumlahBuku = sheetStokData.length - 2;
+      const rowTotalAkhir = sheetStokData.length - 1;
+
+      Utils.exportExcel(`laporan-kasirkita-${from}-${to}.xlsx`, [
+        {
+          name: 'Penjualan',
+          data: sheetPenjualan,
+          cols: [18, 18, 22, 14, 14, 12, 12, 14, 14, 14, 14, 14, 14, 14],
+          numCols: [4, 5, 6, 7, 8, 9, 12]
+        },
+        {
+          name: 'Keuangan',
+          data: sheetKeuangan,
+          cols: [36, 18, 36],
+          numCols: [1]
+        },
+        {
+          name: 'Stok Produk',
+          data: sheetStokData,
+          cols: [7, 34, 13, 17, 17, 18, 16],
+          numCols: [2, 3, 4, 5],
+          merges: [
+            { s: { r: 1, c: 1 }, e: { r: 1, c: 4 } },
+            { s: { r: 2, c: 1 }, e: { r: 2, c: 3 } },
+            { s: { r: 3, c: 1 }, e: { r: 3, c: 6 } },
+            { s: { r: rowJumlahBuku, c: 1 }, e: { r: rowJumlahBuku, c: 3 } },
+            { s: { r: rowTotalAkhir, c: 1 }, e: { r: rowTotalAkhir, c: 4 } }
+          ]
+        }
+      ]);
+      Utils.toast('Laporan Excel (.xlsx) berhasil dibuat!', 'success');
     };
 
     container.querySelector('#rp-print-btn').onclick = () => {
