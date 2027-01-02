@@ -1,10 +1,14 @@
 (function () {
   const STORAGE_KEY = 'kasirkita_pos_db_v1';
+  const ONLINE_MODE_KEY = 'kk_online_mode';
+  const SYNC_QUEUE_KEY = 'kk_sync_queue';
   const listeners = new Set();
 
   let state = null;
   let serverAvailable = false;
   let syncTimer = null;
+  let cloudSyncTimer = null;
+  let isSyncing = false;
 
   function makeSeedData() {
     const d0 = Utils.dateOffsetISO(0);
@@ -270,6 +274,106 @@
     };
   }
 
+  function isOnlineMode() {
+    try {
+      return localStorage.getItem(ONLINE_MODE_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setOnlineMode(enabled, autoSync = true) {
+    try {
+      localStorage.setItem(ONLINE_MODE_KEY, enabled ? '1' : '0');
+    } catch (e) {}
+    if (enabled && autoSync) {
+      scheduleCloudSync(true);
+    }
+    listeners.forEach((fn) => fn(state));
+  }
+
+  function getSyncQueue() {
+    try {
+      return JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || '[]');
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveSyncQueue(q) {
+    try {
+      localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q || []));
+    } catch (e) {}
+  }
+
+  function enqueueSnapshot() {
+    const q = [{
+      queueId: 'snap_' + Date.now(),
+      id: 'main',
+      entity: 'db_snapshot',
+      payload: state,
+      updatedAt: new Date().toISOString(),
+      deleted: false
+    }];
+    saveSyncQueue(q);
+  }
+
+  function clearQueue(queueIds = []) {
+    if (!queueIds.length) return;
+    const idSet = new Set(queueIds);
+    saveSyncQueue(getSyncQueue().filter((x) => !idSet.has(x.queueId)));
+  }
+
+  async function syncWithCloud(showToast = false) {
+    if (!window.KasirSync || !window.KasirSync.isConfigured()) {
+      return { ok: false, reason: 'unconfigured' };
+    }
+    if (!navigator.onLine) {
+      if (showToast) Utils.toast('Sedang offline. Data tersimpan lokal & menunggu sinyal.', 'info');
+      return { ok: false, reason: 'offline' };
+    }
+    if (isSyncing) return { ok: false, reason: 'busy' };
+
+    isSyncing = true;
+    try {
+      const res = await window.KasirSync.syncNow({
+        getQueue: () => getSyncQueue(),
+        clearQueue: (ids) => clearQueue(ids),
+        onApplyPulled: (rows) => {
+          const snap = rows.find((r) => r.entity === 'db_snapshot' && r.id === 'main' && !r.deleted && r.payload);
+          if (snap && snap.payload && snap.payload.settings && Array.isArray(snap.payload.products)) {
+            state = snap.payload;
+            saveLocal();
+            listeners.forEach((fn) => fn(state));
+          }
+        }
+      });
+      if (showToast && res.ok) {
+        if (res.pushed === 0 && res.pulled === 0) {
+          Utils.toast('Data sudah sinkron (tidak ada perubahan)', 'info');
+        } else {
+          Utils.toast(`Sync berhasil! (Kirim: ${res.pushed}, Tarik: ${res.pulled})`, 'success');
+        }
+      }
+      return res;
+    } catch (e) {
+      if (showToast) Utils.toast(`Sync gagal: ${e.message || e}`, 'error');
+      return { ok: false, reason: 'error', error: e };
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  function scheduleCloudSync(immediate = false) {
+    if (!isOnlineMode() || !window.KasirSync) return;
+    if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
+    if (immediate) {
+      syncWithCloud(false);
+    } else {
+      cloudSyncTimer = setTimeout(() => syncWithCloud(false), 2000);
+    }
+  }
+
   function loadLocal() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -316,14 +420,15 @@
 
   function emit(immediate = false) {
     saveLocal();
+    enqueueSnapshot();
     scheduleServerSync(immediate);
+    scheduleCloudSync(immediate);
     listeners.forEach((fn) => fn(state));
   }
 
   async function init() {
     state = loadLocal();
     const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
-    // Try connecting to optional local Node.js persistence server (skip inside native APK)
     if (!isNativeApp && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
       try {
         const res = await fetch('/api/db', { cache: 'no-store' });
@@ -345,6 +450,15 @@
         serverAvailable = false;
       }
     }
+
+    window.addEventListener('online', () => {
+      if (isOnlineMode()) scheduleCloudSync(true);
+    });
+
+    if (isOnlineMode() && navigator.onLine) {
+      setTimeout(() => syncWithCloud(false), 1200);
+    }
+
     return { state, serverAvailable };
   }
 
@@ -417,7 +531,6 @@
 
     mutate((db) => {
       db.sales.unshift(sale);
-      // Deduct stock for physical goods
       sale.items.forEach((it) => {
         if (it.type !== 'jasa') {
           const prod = db.products.find((p) => p.id === it.productId);
@@ -590,7 +703,6 @@
 
   function computeCashFlow() {
     const entries = [];
-    // Sales payments (cash in)
     state.sales.forEach((s) => {
       (s.payments || []).forEach((p) => {
         entries.push({
@@ -605,7 +717,6 @@
         });
       });
     });
-    // Purchases payments (cash out)
     state.purchases.forEach((pur) => {
       (pur.payments || []).forEach((p) => {
         entries.push({
@@ -620,7 +731,6 @@
         });
       });
     });
-    // Expenses (cash out)
     state.expenses.forEach((ex) => {
       entries.push({
         id: ex.id,
@@ -633,7 +743,6 @@
         note: ex.note || ''
       });
     });
-    // Manual cash
     state.cashManual.forEach((cm) => {
       entries.push({
         id: cm.id,
@@ -717,6 +826,10 @@
     init,
     get,
     isServerMode,
+    isOnlineMode,
+    setOnlineMode,
+    syncWithCloud,
+    getSyncQueue,
     subscribe,
     mutate,
     nextInvoiceNumber,

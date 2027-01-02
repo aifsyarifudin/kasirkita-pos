@@ -50,6 +50,11 @@
   function render(container) {
     const db = Store.get();
     const st = db.settings;
+    const isOnlineMode = typeof Store.isOnlineMode === 'function' ? Store.isOnlineMode() : false;
+    const syncQueueLen = typeof Store.getSyncQueue === 'function' ? Store.getSyncQueue().length : 0;
+    const syncCfg = window.KasirSync && typeof window.KasirSync.getConfig === 'function'
+      ? window.KasirSync.getConfig()
+      : { url: '', anonKey: '', storeId: 'koperasi-madrasah-01' };
 
     container.innerHTML = `
       <div class="two-col">
@@ -121,6 +126,44 @@
         <div style="display:flex;flex-direction:column;gap:16px;">
           <div class="card">
             <div class="card-header">
+              <h3 class="card-title">Mode Online & Sync Supabase</h3>
+            </div>
+            <div class="card-body">
+              <div class="alert ${isOnlineMode ? 'alert-info' : 'alert-warning'} mb-3" style="font-size:12px;">
+                <div>
+                  <strong>Mode Saat Ini:</strong> ${isOnlineMode ? 'Online (Auto-Sync Supabase)' : 'Offline (Lokal Saja)'}<br>
+                  <strong>Koneksi:</strong> ${navigator.onLine ? 'Terhubung Internet' : 'Tidak Ada Internet'}
+                  &bull; <strong>Antrian Sync:</strong> ${syncQueueLen}
+                </div>
+              </div>
+              <div class="form-group mb-2">
+                <label class="form-label">Pilih Mode Penyimpanan</label>
+                <select id="sync-mode-select" class="form-control">
+                  <option value="0" ${!isOnlineMode ? 'selected' : ''}>Offline (Simpan Lokal Saja)</option>
+                  <option value="1" ${isOnlineMode ? 'selected' : ''}>Online (Lokal + Auto-Sync Supabase)</option>
+                </select>
+              </div>
+              <div class="form-group mb-2">
+                <label class="form-label">Store ID (Samakan di semua HP/PC)</label>
+                <input id="sync-store-id" class="form-control" value="${Utils.esc(syncCfg.storeId || '')}" placeholder="koperasi-madrasah-01" />
+              </div>
+              <div class="form-group mb-2">
+                <label class="form-label">Supabase Project URL</label>
+                <input id="sync-url" class="form-control" value="${Utils.esc(syncCfg.url || '')}" placeholder="https://xxxx.supabase.co" />
+              </div>
+              <div class="form-group mb-3">
+                <label class="form-label">Publishable / Anon Key</label>
+                <input id="sync-key" class="form-control" value="${Utils.esc(syncCfg.anonKey || '')}" placeholder="sb_publishable_..." />
+              </div>
+              <div class="flex gap-2 flex-wrap">
+                <button class="btn btn-outline btn-sm" id="sync-save-btn">${icon('check')} Simpan Config Sync</button>
+                <button class="btn btn-primary btn-sm" id="sync-now-btn">${icon('refresh') || icon('upload')} Sync Sekarang</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
               <h3 class="card-title">Multi-User & Hak Akses</h3>
               <button class="btn btn-primary btn-sm" id="usr-add-btn">${icon('plus')} Tambah</button>
             </div>
@@ -153,7 +196,7 @@
                 <button class="btn btn-primary" id="bk-export-btn">${icon('download')} Backup JSON</button>
                 <label class="btn btn-outline" style="cursor:pointer;">
                   ${icon('upload')} Restore JSON
-                  <input type="file" id="bk-import-file" accept=".json,application/json" style="display:none;" />
+                  <input type="file" id="bk-import-file" accept=".json,application/json,text/plain,*/*" style="display:none;" />
                 </label>
               </div>
               <hr style="border:none;border-top:1px dashed var(--border);margin:14px 0;" />
@@ -187,6 +230,47 @@
       Utils.toast('Pengaturan toko disimpan!', 'success');
     };
 
+    const saveSyncBtn = container.querySelector('#sync-save-btn');
+    if (saveSyncBtn) {
+      saveSyncBtn.onclick = () => {
+        const enabled = document.getElementById('sync-mode-select').value === '1';
+        const storeId = document.getElementById('sync-store-id').value.trim();
+        const url = document.getElementById('sync-url').value.trim().replace(/\/+$/, '');
+        const anonKey = document.getElementById('sync-key').value.trim();
+
+        if (window.KasirSync && typeof window.KasirSync.saveConfig === 'function') {
+          window.KasirSync.saveConfig({ storeId, url, anonKey });
+        }
+        if (typeof Store.setOnlineMode === 'function') {
+          Store.setOnlineMode(enabled, false);
+        }
+        Utils.toast(enabled ? 'Mode Online diaktifkan & config disimpan!' : 'Mode Offline disimpan!', 'success');
+        if (enabled && typeof Store.syncWithCloud === 'function') {
+          Store.syncWithCloud(true).then(() => render(container));
+        } else {
+          render(container);
+        }
+      };
+    }
+
+    const syncNowBtn = container.querySelector('#sync-now-btn');
+    if (syncNowBtn) {
+      syncNowBtn.onclick = async () => {
+        if (!window.KasirSync || !window.KasirSync.isConfigured()) {
+          return Utils.toast('Lengkapi URL, Key, dan Store ID Supabase dulu.', 'warning');
+        }
+        syncNowBtn.disabled = true;
+        try {
+          if (typeof Store.syncWithCloud === 'function') {
+            await Store.syncWithCloud(true);
+          }
+        } finally {
+          syncNowBtn.disabled = false;
+          render(container);
+        }
+      };
+    }
+
     container.querySelector('#st-logo-file').onchange = (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -218,9 +302,20 @@
       };
     });
 
-    container.querySelector('#bk-export-btn').onclick = () => {
-      Utils.downloadJSON(`backup-kasirkita-${Utils.todayISO()}.json`, Store.get());
-      Utils.toast('File backup JSON berhasil diunduh!', 'success');
+    container.querySelector('#bk-export-btn').onclick = async () => {
+      try {
+        const res = await Utils.downloadJSON(`backup-kasirkita-${Utils.todayISO()}.json`, Store.get());
+        if (res && res.ok) {
+          Utils.toast(
+            Utils.isNativeApp()
+              ? `Backup siap! Tersimpan di ${res.path}`
+              : 'File backup JSON berhasil diunduh!',
+            'success'
+          );
+        }
+      } catch (err) {
+        Utils.toast('Gagal menyimpan backup: ' + (err.message || err), 'error');
+      }
     };
 
     container.querySelector('#bk-import-file').onchange = (e) => {
@@ -303,9 +398,20 @@
       execBtn.disabled = confirmInput.value.trim().toUpperCase() !== 'HAPUS';
     };
 
-    document.getElementById('rs-backup-btn').onclick = () => {
-      Utils.downloadJSON(`backup-kasirkita-${Utils.todayISO()}.json`, Store.get());
-      Utils.toast('Backup JSON berhasil diunduh!', 'success');
+    document.getElementById('rs-backup-btn').onclick = async () => {
+      try {
+        const res = await Utils.downloadJSON(`backup-kasirkita-${Utils.todayISO()}.json`, Store.get());
+        if (res && res.ok) {
+          Utils.toast(
+            Utils.isNativeApp()
+              ? `Backup siap! Tersimpan di ${res.path}`
+              : 'Backup JSON berhasil diunduh!',
+            'success'
+          );
+        }
+      } catch (err) {
+        Utils.toast('Gagal menyimpan backup: ' + (err.message || err), 'error');
+      }
     };
 
     execBtn.onclick = () => {
