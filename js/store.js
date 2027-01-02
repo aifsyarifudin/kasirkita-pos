@@ -1,7 +1,7 @@
 (function () {
-  const STORAGE_KEY = 'kasirkita_pos_db_v1';
-  const ONLINE_MODE_KEY = 'kk_online_mode';
-  const SYNC_QUEUE_KEY = 'kk_sync_queue';
+  const BASE_STORAGE_KEY = 'kasirkita_pos_db_v1';
+  const BASE_ONLINE_MODE_KEY = 'kk_online_mode';
+  const BASE_SYNC_QUEUE_KEY = 'kk_sync_queue';
   const listeners = new Set();
 
   let state = null;
@@ -9,6 +9,26 @@
   let syncTimer = null;
   let cloudSyncTimer = null;
   let isSyncing = false;
+
+  function getActiveStoreId() {
+    try {
+      const cfg = window.KasirSync && typeof window.KasirSync.getConfig === 'function'
+        ? window.KasirSync.getConfig()
+        : null;
+      const raw = cfg && cfg.storeId ? cfg.storeId : 'koperasi-madrasah-01';
+      if (window.KasirSync && typeof window.KasirSync.normalizeStoreId === 'function') {
+        return window.KasirSync.normalizeStoreId(raw) || 'koperasi-madrasah-01';
+      }
+      return String(raw).trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-') || 'koperasi-madrasah-01';
+    } catch (e) {
+      return 'koperasi-madrasah-01';
+    }
+  }
+
+  function scopedKey(base, storeId) {
+    const sid = storeId || getActiveStoreId();
+    return `${base}:${sid}`;
+  }
 
   function makeSeedData() {
     const d0 = Utils.dateOffsetISO(0);
@@ -274,17 +294,21 @@
     };
   }
 
-  function isOnlineMode() {
+  function isOnlineMode(storeId) {
     try {
-      return localStorage.getItem(ONLINE_MODE_KEY) === '1';
+      const sid = storeId || getActiveStoreId();
+      const scoped = localStorage.getItem(scopedKey(BASE_ONLINE_MODE_KEY, sid));
+      if (scoped !== null) return scoped === '1';
+      return localStorage.getItem(BASE_ONLINE_MODE_KEY) === '1';
     } catch (e) {
       return false;
     }
   }
 
   function setOnlineMode(enabled, autoSync = true) {
+    const sid = getActiveStoreId();
     try {
-      localStorage.setItem(ONLINE_MODE_KEY, enabled ? '1' : '0');
+      localStorage.setItem(scopedKey(BASE_ONLINE_MODE_KEY, sid), enabled ? '1' : '0');
     } catch (e) {}
     if (enabled && autoSync) {
       scheduleCloudSync(true);
@@ -292,36 +316,43 @@
     listeners.forEach((fn) => fn(state));
   }
 
-  function getSyncQueue() {
+  function getSyncQueue(storeId) {
+    const sid = storeId || getActiveStoreId();
     try {
-      return JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || '[]');
+      const raw = localStorage.getItem(scopedKey(BASE_SYNC_QUEUE_KEY, sid));
+      if (raw !== null) return JSON.parse(raw || '[]');
+      return JSON.parse(localStorage.getItem(BASE_SYNC_QUEUE_KEY) || '[]');
     } catch (e) {
       return [];
     }
   }
 
-  function saveSyncQueue(q) {
+  function saveSyncQueue(q, storeId) {
+    const sid = storeId || getActiveStoreId();
     try {
-      localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q || []));
+      localStorage.setItem(scopedKey(BASE_SYNC_QUEUE_KEY, sid), JSON.stringify(q || []));
     } catch (e) {}
   }
 
-  function enqueueSnapshot() {
+  function enqueueSnapshot(storeId) {
+    const sid = storeId || getActiveStoreId();
     const q = [{
-      queueId: 'snap_' + Date.now(),
+      queueId: 'snap_' + sid + '_' + Date.now(),
       id: 'main',
+      store_id: sid,
       entity: 'db_snapshot',
       payload: state,
       updatedAt: new Date().toISOString(),
       deleted: false
     }];
-    saveSyncQueue(q);
+    saveSyncQueue(q, sid);
   }
 
-  function clearQueue(queueIds = []) {
+  function clearQueue(queueIds = [], storeId) {
     if (!queueIds.length) return;
+    const sid = storeId || getActiveStoreId();
     const idSet = new Set(queueIds);
-    saveSyncQueue(getSyncQueue().filter((x) => !idSet.has(x.queueId)));
+    saveSyncQueue(getSyncQueue(sid).filter((x) => !idSet.has(x.queueId)), sid);
   }
 
   async function syncWithCloud(showToast = false) {
@@ -334,16 +365,20 @@
     }
     if (isSyncing) return { ok: false, reason: 'busy' };
 
+    const activeStoreId = getActiveStoreId();
     isSyncing = true;
     try {
       const res = await window.KasirSync.syncNow({
-        getQueue: () => getSyncQueue(),
-        clearQueue: (ids) => clearQueue(ids),
-        onApplyPulled: (rows) => {
-          const snap = rows.find((r) => r.entity === 'db_snapshot' && r.id === 'main' && !r.deleted && r.payload);
+        getQueue: (sid) => getSyncQueue(sid || activeStoreId),
+        clearQueue: (ids, sid) => clearQueue(ids, sid || activeStoreId),
+        onApplyPulled: (rows, sid) => {
+          const targetSid = sid || activeStoreId;
+          const snap = rows.find(
+            (r) => r.entity === 'db_snapshot' && r.id === 'main' && r.store_id === targetSid && !r.deleted && r.payload
+          );
           if (snap && snap.payload && snap.payload.settings && Array.isArray(snap.payload.products)) {
             state = snap.payload;
-            saveLocal();
+            saveLocal(targetSid);
             listeners.forEach((fn) => fn(state));
           }
         }
@@ -374,9 +409,10 @@
     }
   }
 
-  function loadLocal() {
+  function loadLocal(storeId) {
+    const sid = storeId || getActiveStoreId();
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(scopedKey(BASE_STORAGE_KEY, sid));
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.settings && Array.isArray(parsed.products)) {
@@ -388,14 +424,15 @@
     }
     const seed = makeSeedData();
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      localStorage.setItem(scopedKey(BASE_STORAGE_KEY, sid), JSON.stringify(seed));
     } catch (e) {}
     return seed;
   }
 
-  function saveLocal() {
+  function saveLocal(storeId) {
+    const sid = storeId || getActiveStoreId();
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(scopedKey(BASE_STORAGE_KEY, sid), JSON.stringify(state));
     } catch (e) {
       Utils.toast('Penyimpanan browser penuh! Lakukan Backup JSON.', 'warning');
     }
@@ -419,15 +456,17 @@
   }
 
   function emit(immediate = false) {
-    saveLocal();
-    enqueueSnapshot();
+    const sid = getActiveStoreId();
+    saveLocal(sid);
+    enqueueSnapshot(sid);
     scheduleServerSync(immediate);
     scheduleCloudSync(immediate);
     listeners.forEach((fn) => fn(state));
   }
 
   async function init() {
-    state = loadLocal();
+    const sid = getActiveStoreId();
+    state = loadLocal(sid);
     const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
     if (!isNativeApp && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
       try {
@@ -437,7 +476,7 @@
           serverAvailable = true;
           if (serverData && serverData.settings && Array.isArray(serverData.products)) {
             state = serverData;
-            saveLocal();
+            saveLocal(sid);
           } else {
             await fetch('/api/db', {
               method: 'POST',
@@ -825,6 +864,7 @@
   window.Store = {
     init,
     get,
+    getActiveStoreId,
     isServerMode,
     isOnlineMode,
     setOnlineMode,

@@ -1,6 +1,34 @@
 (function () {
+  function getCurrentRole(db) {
+    if (typeof Store.getCurrentUser === 'function') {
+      const u = Store.getCurrentUser();
+      if (u && u.role) return u.role;
+    }
+    if (typeof Store.getSession === 'function') {
+      const s = Store.getSession();
+      if (s && s.role) return s.role;
+    }
+    if (db && db.currentUser && db.currentUser.role) return db.currentUser.role;
+    return 'owner';
+  }
+
+  function normalizeStoreId(val) {
+    if (window.KasirSync && typeof window.KasirSync.normalizeStoreId === 'function') {
+      return window.KasirSync.normalizeStoreId(val);
+    }
+    return String(val || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+  }
+
   function openUserModal(userId) {
     const db = Store.get();
+    if (getCurrentRole(db) !== 'owner') {
+      return Utils.toast('Hanya Owner / Admin yang dapat mengelola pengguna.', 'warning');
+    }
     const existing = userId ? db.users.find((u) => u.id === userId) : null;
     const u = existing || { name: '', role: 'kasir', pin: '' };
     App.openModal({
@@ -43,13 +71,15 @@
       });
       App.closeModal();
       Utils.toast('Pengguna disimpan!', 'success');
-      render(document.getElementById('view-container'));
+      const target = document.getElementById('view-container');
+      if (target && target.isConnected) render(target);
     };
   }
 
   function render(container) {
     const db = Store.get();
     const st = db.settings;
+    const isOwner = getCurrentRole(db) === 'owner';
     const isOnlineMode = typeof Store.isOnlineMode === 'function' ? Store.isOnlineMode() : false;
     const syncQueueLen = typeof Store.getSyncQueue === 'function' ? Store.getSyncQueue().length : 0;
     const syncCfg = window.KasirSync && typeof window.KasirSync.getConfig === 'function'
@@ -138,25 +168,25 @@
               </div>
               <div class="form-group mb-2">
                 <label class="form-label">Pilih Mode Penyimpanan</label>
-                <select id="sync-mode-select" class="form-control">
+                <select id="sync-mode-select" class="form-control" ${!isOwner ? 'disabled' : ''}>
                   <option value="0" ${!isOnlineMode ? 'selected' : ''}>Offline (Simpan Lokal Saja)</option>
                   <option value="1" ${isOnlineMode ? 'selected' : ''}>Online (Lokal + Auto-Sync Supabase)</option>
                 </select>
               </div>
               <div class="form-group mb-2">
-                <label class="form-label">Store ID (Samakan di semua HP/PC)</label>
-                <input id="sync-store-id" class="form-control" value="${Utils.esc(syncCfg.storeId || '')}" placeholder="koperasi-madrasah-01" />
+                <label class="form-label">Store ID (Unik per Toko / Cabang)</label>
+                <input id="sync-store-id" class="form-control" value="${Utils.esc(syncCfg.storeId || '')}" placeholder="koperasi-madrasah-01" ${!isOwner ? 'disabled' : ''} />
               </div>
               <div class="form-group mb-2">
                 <label class="form-label">Supabase Project URL</label>
-                <input id="sync-url" class="form-control" value="${Utils.esc(syncCfg.url || '')}" placeholder="https://xxxx.supabase.co" />
+                <input id="sync-url" class="form-control" value="${Utils.esc(syncCfg.url || '')}" placeholder="https://xxxx.supabase.co" ${!isOwner ? 'disabled' : ''} />
               </div>
               <div class="form-group mb-3">
                 <label class="form-label">Publishable / Anon Key</label>
-                <input id="sync-key" class="form-control" value="${Utils.esc(syncCfg.anonKey || '')}" placeholder="sb_publishable_..." />
+                <input id="sync-key" class="form-control" value="${Utils.esc(syncCfg.anonKey || '')}" placeholder="sb_publishable_..." ${!isOwner ? 'disabled' : ''} />
               </div>
               <div class="flex gap-2 flex-wrap">
-                <button class="btn btn-outline btn-sm" id="sync-save-btn">${icon('check')} Simpan Config Sync</button>
+                ${isOwner ? `<button class="btn btn-outline btn-sm" id="sync-save-btn">${icon('check')} Simpan Config Sync</button>` : ''}
                 <button class="btn btn-primary btn-sm" id="sync-now-btn">${icon('refresh') || icon('upload')} Sync Sekarang</button>
               </div>
             </div>
@@ -165,7 +195,7 @@
           <div class="card">
             <div class="card-header">
               <h3 class="card-title">Multi-User & Hak Akses</h3>
-              <button class="btn btn-primary btn-sm" id="usr-add-btn">${icon('plus')} Tambah</button>
+              ${isOwner ? `<button class="btn btn-primary btn-sm" id="usr-add-btn">${icon('plus')} Tambah</button>` : ''}
             </div>
             <div class="card-body">
               ${db.users.map((u) => `
@@ -175,8 +205,8 @@
                     <div class="muted" style="font-size:11.5px;">${u.role === 'owner' ? 'Owner / Admin' : 'Kasir'} &bull; PIN: ${'•'.repeat(4)}</div>
                   </div>
                   <div class="flex gap-1">
-                    <button class="btn btn-outline btn-sm" data-edit-usr="${u.id}">${icon('edit')}</button>
-                    ${db.users.length > 1 ? `<button class="btn btn-ghost btn-sm text-danger" data-del-usr="${u.id}">${icon('trash')}</button>` : ''}
+                    ${isOwner ? `<button class="btn btn-outline btn-sm" data-edit-usr="${u.id}">${icon('edit')}</button>` : ''}
+                    ${isOwner && db.users.length > 1 ? `<button class="btn btn-ghost btn-sm text-danger" data-del-usr="${u.id}">${icon('trash')}</button>` : ''}
                   </div>
                 </div>
               `).join('')}
@@ -194,19 +224,23 @@
               </div>
               <div class="flex gap-2 flex-wrap">
                 <button class="btn btn-primary" id="bk-export-btn">${icon('download')} Backup JSON</button>
-                <label class="btn btn-outline" style="cursor:pointer;">
-                  ${icon('upload')} Restore JSON
-                  <input type="file" id="bk-import-file" accept=".json,application/json,text/plain,*/*" style="display:none;" />
-                </label>
+                ${isOwner ? `
+                  <label class="btn btn-outline" style="cursor:pointer;">
+                    ${icon('upload')} Restore JSON
+                    <input type="file" id="bk-import-file" accept=".json,application/json,text/plain,*/*" style="display:none;" />
+                  </label>
+                ` : ''}
               </div>
-              <hr style="border:none;border-top:1px dashed var(--border);margin:14px 0;" />
-              <div class="muted mb-2" style="font-size:12px;">
-                Siap pakai untuk toko sungguhan? Kosongkan data contoh agar pembukuan dimulai dari nol.
-              </div>
-              <div class="flex gap-2 flex-wrap">
-                <button class="btn btn-danger" id="bk-empty-btn">${icon('trash')} Kosongkan Data (Mulai Awal)</button>
-                <button class="btn btn-outline" id="bk-reset-btn">Muat Ulang Data Contoh</button>
-              </div>
+              ${isOwner ? `
+                <hr style="border:none;border-top:1px dashed var(--border);margin:14px 0;" />
+                <div class="muted mb-2" style="font-size:12px;">
+                  Siap pakai untuk toko sungguhan? Kosongkan data contoh agar pembukuan dimulai dari nol.
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                  <button class="btn btn-danger" id="bk-empty-btn">${icon('trash')} Kosongkan Data (Mulai Awal)</button>
+                  <button class="btn btn-outline" id="bk-reset-btn">Muat Ulang Data Contoh</button>
+                </div>
+              ` : ''}
             </div>
           </div>
         </div>
@@ -234,9 +268,21 @@
     if (saveSyncBtn) {
       saveSyncBtn.onclick = () => {
         const enabled = document.getElementById('sync-mode-select').value === '1';
-        const storeId = document.getElementById('sync-store-id').value.trim();
+        const storeId = normalizeStoreId(document.getElementById('sync-store-id').value);
         const url = document.getElementById('sync-url').value.trim().replace(/\/+$/, '');
         const anonKey = document.getElementById('sync-key').value.trim();
+
+        if (!storeId) {
+          return Utils.toast('Store ID wajib diisi.', 'warning');
+        }
+
+        const prevStoreId = normalizeStoreId(syncCfg.storeId || '');
+        if (prevStoreId && prevStoreId !== storeId) {
+          const ok = confirm(
+            `Ganti Store ID ti "${prevStoreId}" ka "${storeId}"?\nPastikeun data lokal/antrean toko saméméhna teu paaduk.`
+          );
+          if (!ok) return;
+        }
 
         if (window.KasirSync && typeof window.KasirSync.saveConfig === 'function') {
           window.KasirSync.saveConfig({ storeId, url, anonKey });
@@ -245,9 +291,12 @@
           Store.setOnlineMode(enabled, false);
         }
         Utils.toast(enabled ? 'Mode Online diaktifkan & config disimpan!' : 'Mode Offline disimpan!', 'success');
+
         if (enabled && typeof Store.syncWithCloud === 'function') {
-          Store.syncWithCloud(true).then(() => render(container));
-        } else {
+          Store.syncWithCloud(true).then(() => {
+            if (container.isConnected) render(container);
+          });
+        } else if (container.isConnected) {
           render(container);
         }
       };
@@ -266,7 +315,7 @@
           }
         } finally {
           syncNowBtn.disabled = false;
-          render(container);
+          if (container.isConnected) render(container);
         }
       };
     }
@@ -280,7 +329,7 @@
         Store.mutate((s) => { s.settings.logo = reader.result; });
         App.refreshChrome();
         Utils.toast('Logo toko diperbarui!', 'success');
-        render(container);
+        if (container.isConnected) render(container);
       };
       reader.readAsDataURL(file);
     };
@@ -289,16 +338,18 @@
     if (clrLogo) clrLogo.onclick = () => {
       Store.mutate((s) => { s.settings.logo = ''; });
       App.refreshChrome();
-      render(container);
+      if (container.isConnected) render(container);
     };
 
-    container.querySelector('#usr-add-btn').onclick = () => openUserModal(null);
+    const addUsrBtn = container.querySelector('#usr-add-btn');
+    if (addUsrBtn) addUsrBtn.onclick = () => openUserModal(null);
     container.querySelectorAll('[data-edit-usr]').forEach((b) => { b.onclick = () => openUserModal(b.dataset.editUsr); });
     container.querySelectorAll('[data-del-usr]').forEach((b) => {
       b.onclick = () => {
+        if (!isOwner) return;
         if (!confirm('Hapus pengguna ini?')) return;
         Store.mutate((s) => { s.users = s.users.filter((u) => u.id !== b.dataset.delUsr); });
-        render(container);
+        if (container.isConnected) render(container);
       };
     });
 
@@ -318,37 +369,47 @@
       }
     };
 
-    container.querySelector('#bk-import-file').onchange = (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(reader.result);
-          Store.replaceAll(parsed);
-          App.refreshChrome();
-          Utils.toast('Backup berhasil dipulihkan!', 'success');
-          render(container);
-        } catch (err) {
-          Utils.toast('File backup tidak valid!', 'error');
-        }
+    const importInput = container.querySelector('#bk-import-file');
+    if (importInput) {
+      importInput.onchange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            Store.replaceAll(parsed);
+            App.refreshChrome();
+            Utils.toast('Backup berhasil dipulihkan!', 'success');
+            if (container.isConnected) render(container);
+          } catch (err) {
+            Utils.toast('File backup tidak valid!', 'error');
+          }
+        };
+        reader.readAsText(file);
       };
-      reader.readAsText(file);
-    };
+    }
 
-    container.querySelector('#bk-empty-btn').onclick = () => openEmptyResetModal(container);
+    const emptyBtn = container.querySelector('#bk-empty-btn');
+    if (emptyBtn) emptyBtn.onclick = () => openEmptyResetModal(container);
 
-    container.querySelector('#bk-reset-btn').onclick = () => {
-      if (!confirm('Semua data saat ini akan diganti dengan data contoh awal. Lanjutkan?')) return;
-      Store.resetDemo();
-      if (window.Views.pos && window.Views.pos.clearCart) window.Views.pos.clearCart();
-      App.refreshChrome();
-      Utils.toast('Data contoh berhasil dimuat ulang', 'info');
-      render(container);
-    };
+    const resetBtn = container.querySelector('#bk-reset-btn');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        if (!confirm('Semua data saat ini akan diganti dengan data contoh awal. Lanjutkan?')) return;
+        Store.resetDemo();
+        if (window.Views.pos && window.Views.pos.clearCart) window.Views.pos.clearCart();
+        App.refreshChrome();
+        Utils.toast('Data contoh berhasil dimuat ulang', 'info');
+        if (container.isConnected) render(container);
+      };
+    }
   }
 
   function openEmptyResetModal(container) {
+    if (getCurrentRole(Store.get()) !== 'owner') {
+      return Utils.toast('Hanya Owner / Admin yang dapat mengosongkan data.', 'warning');
+    }
     App.openModal({
       title: 'Kosongkan Data untuk Penggunaan Awal',
       body: `
@@ -430,7 +491,7 @@
       App.closeModal();
       App.refreshChrome();
       Utils.toast('Data berhasil dikosongkan! Aplikasi siap digunakan dari awal.', 'success');
-      render(container);
+      if (container.isConnected) render(container);
     };
   }
 

@@ -1,6 +1,6 @@
 (function () {
   const CFG_KEY = 'kk_supabase_cfg';
-  const SYNC_META_KEY = 'kk_sync_meta';
+  const SYNC_META_PREFIX = 'kk_sync_meta:';
 
   const DEFAULT_CFG = {
     url: 'https://vvoyqtroqpdmxuhkmqkz.supabase.co',
@@ -8,29 +8,55 @@
     storeId: 'koperasi-madrasah-01'
   };
 
+  function normalizeStoreId(val) {
+    return String(val || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+  }
+
+  function getMetaKey(storeId) {
+    const sid = normalizeStoreId(storeId || getConfig().storeId) || 'default';
+    return `${SYNC_META_PREFIX}${sid}`;
+  }
+
   function getConfig() {
     try {
       const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-      return { ...DEFAULT_CFG, ...saved };
+      const merged = { ...DEFAULT_CFG, ...saved };
+      merged.storeId = normalizeStoreId(merged.storeId) || DEFAULT_CFG.storeId;
+      return merged;
     } catch (e) {
       return { ...DEFAULT_CFG };
     }
   }
 
   function saveConfig(cfg) {
-    localStorage.setItem(CFG_KEY, JSON.stringify({ ...getConfig(), ...(cfg || {}) }));
+    const prev = getConfig();
+    const next = { ...prev, ...(cfg || {}) };
+    next.url = String(next.url || '').trim().replace(/\/+$/, '');
+    next.anonKey = String(next.anonKey || '').trim();
+    next.storeId = normalizeStoreId(next.storeId) || prev.storeId;
+    localStorage.setItem(CFG_KEY, JSON.stringify(next));
+    return next;
   }
 
-  function getMeta() {
+  function getMeta(storeId) {
     try {
-      return JSON.parse(localStorage.getItem(SYNC_META_KEY) || '{}');
+      return JSON.parse(localStorage.getItem(getMetaKey(storeId)) || '{}');
     } catch (e) {
       return {};
     }
   }
 
-  function saveMeta(meta) {
-    localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta || {}));
+  function saveMeta(meta, storeId) {
+    localStorage.setItem(getMetaKey(storeId), JSON.stringify(meta || {}));
+  }
+
+  function resetMeta(storeId) {
+    localStorage.removeItem(getMetaKey(storeId));
   }
 
   function isConfigured() {
@@ -47,20 +73,23 @@
     };
   }
 
-  async function pushQueue(queueItems = []) {
+  async function pushQueue(queueItems = [], overrideStoreId) {
     const cfg = getConfig();
-    if (!isConfigured() || !queueItems.length) return { ok: true, pushed: 0 };
+    const storeId = normalizeStoreId(overrideStoreId || cfg.storeId);
+    if (!cfg.url || !cfg.anonKey || !storeId || !queueItems.length) {
+      return { ok: true, pushed: 0 };
+    }
 
     const rows = queueItems.map((q) => ({
       id: String(q.id),
-      store_id: String(cfg.storeId),
+      store_id: storeId,
       entity: String(q.entity),
       payload: q.payload || {},
       updated_at: q.updatedAt || new Date().toISOString(),
       deleted: !!q.deleted
     }));
 
-    const endpoint = `${cfg.url.replace(/\/+$/, '')}/rest/v1/kk_records?on_conflict=store_id,entity,id`;
+    const endpoint = `${cfg.url}/rest/v1/kk_records?on_conflict=store_id,entity,id`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: headers(cfg),
@@ -74,18 +103,23 @@
     return { ok: true, pushed: rows.length };
   }
 
-  async function pullSince(lastSyncIso) {
+  async function pullSince(lastSyncIso, overrideStoreId) {
     const cfg = getConfig();
-    if (!isConfigured()) return [];
+    const storeId = normalizeStoreId(overrideStoreId || cfg.storeId);
+    if (!cfg.url || !cfg.anonKey || !storeId) return [];
 
-    const base = `${cfg.url.replace(/\/+$/, '')}/rest/v1/kk_records`;
+    const base = `${cfg.url}/rest/v1/kk_records`;
     const params = new URLSearchParams({
-      store_id: `eq.${cfg.storeId}`,
+      store_id: `eq.${storeId}`,
       order: 'updated_at.asc',
       limit: '500'
     });
+
     if (lastSyncIso) {
-      params.set('updated_at', `gt.${lastSyncIso}`);
+      const safeDate = new Date(Date.parse(lastSyncIso) - 2000);
+      if (!Number.isNaN(safeDate.getTime())) {
+        params.set('updated_at', `gte.${safeDate.toISOString()}`);
+      }
     }
 
     const res = await fetch(`${base}?${params.toString()}`, {
@@ -111,27 +145,38 @@
       return { ok: false, reason: 'unconfigured' };
     }
 
-    const queue = typeof getQueue === 'function' ? getQueue() : [];
+    const cfg = getConfig();
+    const storeId = cfg.storeId;
+
+    const queue = typeof getQueue === 'function' ? getQueue(storeId) : [];
     if (queue.length) {
-      await pushQueue(queue);
-      if (typeof clearQueue === 'function') clearQueue(queue.map((x) => x.queueId));
+      await pushQueue(queue, storeId);
+      if (typeof clearQueue === 'function') {
+        clearQueue(queue.map((x) => x.queueId), storeId);
+      }
     }
 
-    const meta = getMeta();
-    const pulled = await pullSince(meta.lastSyncAt || '');
+    const meta = getMeta(storeId);
+    const pulled = await pullSince(meta.lastSyncAt || '', storeId);
     if (pulled.length && typeof onApplyPulled === 'function') {
-      onApplyPulled(pulled);
+      onApplyPulled(pulled, storeId);
     }
 
-    const latestTs = pulled.length ? pulled[pulled.length - 1].updated_at : new Date().toISOString();
-    saveMeta({ ...meta, lastSyncAt: latestTs });
+    const latestTs = pulled.length
+      ? pulled[pulled.length - 1].updated_at
+      : new Date().toISOString();
+    saveMeta({ ...meta, lastSyncAt: latestTs }, storeId);
 
-    return { ok: true, pushed: queue.length, pulled: pulled.length };
+    return { ok: true, storeId, pushed: queue.length, pulled: pulled.length };
   }
 
   window.KasirSync = {
+    normalizeStoreId,
     getConfig,
     saveConfig,
+    getMeta,
+    saveMeta,
+    resetMeta,
     isConfigured,
     pushQueue,
     pullSince,
